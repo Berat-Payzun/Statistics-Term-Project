@@ -45,8 +45,10 @@ def test_xlsx_multi_sheet_concat(demo):
         demo.iloc[:100].to_excel(xw, sheet_name="Member1", index=False)
         demo.iloc[100:].to_excel(xw, sheet_name="Member2", index=False)
     buf.seek(0)
-    out = sc.load_data(buf, "team.xlsx")
+    report = {}
+    out = sc.load_data(buf, "team.xlsx", report)
     assert len(out) == 300
+    assert report["sheets"] == {"Member1": 100, "Member2": 200}
 
 
 def test_moments_match_scipy(demo):
@@ -124,17 +126,6 @@ def test_cleaning_report():
     assert (report["blank_titles"], report["template_rows"], report["duplicates"]) == (2, 1, 1)
     assert report["unreadable"] == {"IMDb_Score": 1, "Duration": 1}
     assert "Rows analysed (n)" in sc.cleaning_log("test", report)
-
-
-def test_load_report_counts_sheets(demo):
-    buf = io.BytesIO()
-    with pd.ExcelWriter(buf, engine="openpyxl") as xw:
-        demo.iloc[:100].to_excel(xw, sheet_name="Member1", index=False)
-        demo.iloc[100:].to_excel(xw, sheet_name="Member2", index=False)
-    buf.seek(0)
-    report = {}
-    sc.load_data(buf, "team.xlsx", report)
-    assert report["sheets"] == {"Member1": 100, "Member2": 200}
 
 
 def test_resolve_prefers_xlsx_then_csv(tmp_path, demo):

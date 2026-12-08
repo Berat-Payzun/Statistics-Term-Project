@@ -35,13 +35,24 @@ def style_fig(fig: go.Figure, height: int = 400) -> go.Figure:
     return fig
 
 
-def color_map(col: str, levels: list[str]) -> dict:
+def color_map(levels: list[str]) -> dict:
     return {lv: PALETTE[i % len(PALETTE)] for i, lv in enumerate(levels)}
 
 
 @st.cache_data(show_spinner="Loading data…")
 def get_data():
     return sc.resolve_data()
+
+
+# Tukey HSD costs ~0.4 s (numerical integration); cache it and the RQ table so reruns stay fast.
+@st.cache_data(show_spinner=False)
+def research_questions(data: pd.DataFrame) -> pd.DataFrame:
+    return sc.answer_research_questions(data)
+
+
+@st.cache_data(show_spinner=False)
+def tukey(data: pd.DataFrame, group: str, value: str) -> dict:
+    return sc.tukey_hsd(data, group, value)
 
 
 # ------------------------------------------------------------------ sidebar / data
@@ -70,12 +81,37 @@ def available(cols):
 
 
 def subset_picker(key: str, group: str) -> str:
-    """Content Subset radio (hidden when grouping by Format itself, or when Format is absent)."""
-    if group == "Format" or "Format" not in df.columns:
-        return "All titles"
-    return st.radio("Content Subset", list(sc.FORMAT_SUBSETS), key=key,
-                    help="Duration is movie runtime vs. TV episode length; analyse one format to "
-                         "avoid comparing the two.")
+    """Content Subset radio, shown only when there is a real choice."""
+    options = sc.subset_options(group, df.columns)
+    if len(options) == 1:
+        return options[0]
+    return st.radio("Content Subset", options, key=key, help=sc.SUBSET_HELP)
+
+
+def run_or_warn(fn, *args):
+    """Run a stats_core test; show its ValueError as a warning and return None instead."""
+    try:
+        return fn(*args)
+    except ValueError as exc:
+        st.warning(str(exc))
+        return None
+
+
+def histogram(data: pd.DataFrame, var: str, nbins: int, title: str, **trace_kw) -> go.Figure:
+    fig = px.histogram(data, x=var, nbins=nbins, color_discrete_sequence=[PALETTE[0]], title=title)
+    fig.update_traces(marker_line_color="white", marker_line_width=1, **trace_kw)
+    fig.update_yaxes(title="Frequency")
+    return fig
+
+
+def group_boxplot(data: pd.DataFrame, group: str, value: str, levels: list[str], means, subset: str):
+    """Boxplot per group level with a black diamond at each group mean."""
+    fig = px.box(data.dropna(subset=[group, value]), x=group, y=value, color=group, points="outliers",
+                 category_orders={group: levels}, color_discrete_map=color_map(levels),
+                 title=f"{value} by {group} · {subset}")
+    fig.add_trace(go.Scatter(x=levels, y=list(means), mode="markers", name="Group mean",
+                             marker=dict(symbol="diamond", size=11, color="black")))
+    st.plotly_chart(style_fig(fig), width="stretch")
 
 
 def ci_chart(labels, est, lwr, upr, significant, title: str, xtitle: str) -> go.Figure:
@@ -91,9 +127,9 @@ def ci_chart(labels, est, lwr, upr, significant, title: str, xtitle: str) -> go.
     return style_fig(fig, max(260, 70 * len(labels) + 120))
 
 
-def interpretation(md: str, reject: bool | None = None):
+def interpretation(md: str, title: str = "Interpretation"):
     with st.container(border=True):
-        st.markdown("#### Interpretation")
+        st.markdown(f"#### {title}")
         st.markdown(md)
 
 
@@ -108,7 +144,7 @@ with tabs[0]:
         st.markdown("#### Research Questions")
         st.caption("The business hypotheses this lab tests, with live results on the current data (α = 0.05). "
                    "Open the named tab for the full output.")
-        st.dataframe(sc.answer_research_questions(df), hide_index=True, width="stretch",
+        st.dataframe(research_questions(df), hide_index=True, width="stretch",
                      column_config={"#": st.column_config.TextColumn(width="small"),
                                     "Business question": st.column_config.TextColumn(width="large"),
                                     "Hypotheses": st.column_config.TextColumn(width="large")})
@@ -132,8 +168,7 @@ with tabs[0]:
         m3.metric("Numeric", len(available(sc.NUMERIC_COLS)))
         m4.metric("Categorical", len(available(sc.CATEGORICAL_COLS)))
         summary = pd.DataFrame({
-            "Type": ["Numeric" if c in sc.NUMERIC_COLS else "Categorical" if c in sc.CATEGORICAL_COLS
-                     else "Identifier" for c in df.columns],
+            "Type": [sc.variable_type(c) for c in df.columns],
             "Non-null": df.notna().sum(),
             "Unique": df.nunique(),
         }, index=df.columns)
@@ -177,7 +212,7 @@ with tabs[1]:
             st.markdown("**Parameters**")
             var = st.selectbox("Select Variable", available(sc.ANALYSIS_COLS), key="vt_var")
     with right:
-        if var in sc.NUMERIC_COLS:
+        if sc.variable_type(var) == "Numeric":
             d = sc.describe_numeric(df[var])
             with st.container(border=True):
                 st.markdown("**Type: Numeric Variable**")
@@ -185,10 +220,7 @@ with tabs[1]:
                         f"{'Median':<22}{d['median']:>14,.3f}\n{'Standard Deviation':<22}{d['sd']:>14,.3f}\n"
                         f"{'IQR (Q3 - Q1)':<22}{d['iqr']:>14,.3f}\n{'Min / Max':<22}"
                         f"{d['min']:>14,.1f} / {d['max']:,.1f}", language="text")
-            fig = px.histogram(df, x=var, nbins=30, color_discrete_sequence=[PALETTE[0]],
-                               title=f"Histogram of {var}")
-            fig.update_traces(marker_line_color="white", marker_line_width=1)
-            fig.update_yaxes(title="Frequency")
+            fig = histogram(df, var, 30, f"Histogram of {var}")
         else:
             tab = sc.describe_categorical(df[var], var)
             with st.container(border=True):
@@ -197,7 +229,7 @@ with tabs[1]:
                     f"{idx:<22}{row.Count:>8}{row.Percent:>9.1f}%" for idx, row in tab.iterrows())
                     + f"\n{'Total':<22}{tab.Count.sum():>8}{100:>9.1f}%", language="text")
             fig = px.bar(tab.reset_index(names=var), x=var, y="Count", text="Count", color=var,
-                         color_discrete_map=color_map(var, list(tab.index)), title=f"Frequencies of {var}")
+                         color_discrete_map=color_map(list(tab.index)), title=f"Frequencies of {var}")
             fig.update_layout(showlegend=False)
         st.plotly_chart(style_fig(fig), width="stretch")
         with st.container(border=True):
@@ -232,20 +264,15 @@ with tabs[2]:
                 st.markdown(f"<div class='card-label'>{label}</div>", unsafe_allow_html=True)
                 st.metric(name, value)
                 st.caption(sub)
-        fig = px.histogram(df, x=mvar, nbins=35, color_discrete_sequence=[PALETTE[0]],
-                           title=f"Distribution of {mvar} (n = {m['n']})")
-        fig.update_traces(marker_line_color="white", marker_line_width=1, opacity=0.85)
+        fig = histogram(df, mvar, 35, f"Distribution of {mvar} (n = {m['n']})", opacity=0.85)
         fig.add_vline(x=m["mean"], line_dash="dash", line_color=MEAN_COLOR, line_width=2.5,
                       annotation_text=f"Mean {m['mean']:,.2f}", annotation_position="top right",
                       annotation_font_color=MEAN_COLOR)
         fig.add_vline(x=m["median"], line_dash="dash", line_color=MEDIAN_COLOR, line_width=2.5,
                       annotation_text=f"Median {m['median']:,.2f}", annotation_position="top left",
                       annotation_font_color=MEDIAN_COLOR)
-        fig.update_yaxes(title="Frequency")
         st.plotly_chart(style_fig(fig, 420), width="stretch")
-        with st.container(border=True):
-            st.markdown("#### Automated Interpretation")
-            st.markdown(sc.interpret_moments(m, mvar))
+        interpretation(sc.interpret_moments(m, mvar), "Automated Interpretation")
 
 
 # ------------------------------------------------------------- Two-Sample t-Test
@@ -254,28 +281,17 @@ with tabs[3]:
     with left:
         with st.container(border=True):
             st.markdown("**Parameters**")
-            tg = st.selectbox("Grouping Variable (2 Levels)", available(["Origin", "Format", "Release_Era"]),
-                              key="tt_group")
-            tv = st.selectbox("Numeric Variable", available(["IMDb_Score", "Duration", "IMDb_Votes"]),
-                              key="tt_value")
+            tg = st.selectbox("Grouping Variable (2 Levels)", available(sc.T_TEST_GROUPS), key="tt_group")
+            tv = st.selectbox("Numeric Variable", available(sc.TEST_VALUE_COLS), key="tt_value")
             tsub = subset_picker("tt_subset", tg)
             st.caption("Welch's test does not assume equal variances. Two-sided, α = 0.05.")
     with right:
-        try:
-            tdf = sc.subset_by_format(df, tsub)
-            r = sc.welch_t_test(tdf, tg, tv)
-        except ValueError as exc:
-            st.warning(str(exc))
-        else:
+        tdf = sc.subset_by_format(df, tsub)
+        if r := run_or_warn(sc.welch_t_test, tdf, tg, tv):
             if caveat := sc.duration_caveat(tv, tg, tsub):
                 st.warning(caveat, icon="⚠️")
             st.code(r["text"], language="text")
-            fig = px.box(tdf.dropna(subset=[tg, tv]), x=tg, y=tv, color=tg, points="outliers",
-                         category_orders={tg: r["levels"]}, color_discrete_map=color_map(tg, r["levels"]),
-                         title=f"{tv} by {tg} · {tsub}")
-            fig.add_trace(go.Scatter(x=r["levels"], y=list(r["means"]), mode="markers", name="Group mean",
-                                     marker=dict(symbol="diamond", size=11, color="black")))
-            st.plotly_chart(style_fig(fig), width="stretch")
+            group_boxplot(tdf, tg, tv, r["levels"], r["means"], tsub)
             interpretation(sc.interpret_t_test(r))
 
 
@@ -285,30 +301,20 @@ with tabs[4]:
     with left:
         with st.container(border=True):
             st.markdown("**Parameters**")
-            ag = st.selectbox("Grouping Variable (3+ Levels)", available(["Target_Age_Tier"]), key="an_group")
-            av = st.selectbox("Numeric Variable", available(["IMDb_Score", "Duration", "IMDb_Votes"]),
-                              key="an_value")
+            ag = st.selectbox("Grouping Variable (3+ Levels)", available(sc.ANOVA_GROUPS), key="an_group")
+            av = st.selectbox("Numeric Variable", available(sc.TEST_VALUE_COLS), key="an_value")
             asub = subset_picker("an_subset", ag)
             st.caption("F-test via scipy.stats.f_oneway, α = 0.05.")
     with right:
-        try:
-            adf = sc.subset_by_format(df, asub)
-            r = sc.one_way_anova(adf, ag, av)
-        except ValueError as exc:
-            st.warning(str(exc))
-        else:
+        adf = sc.subset_by_format(df, asub)
+        if r := run_or_warn(sc.one_way_anova, adf, ag, av):
             if caveat := sc.duration_caveat(av, ag, asub):
                 st.warning(caveat, icon="⚠️")
             st.code(r["text"], language="text")
-            fig = px.box(adf.dropna(subset=[ag, av]), x=ag, y=av, color=ag, points="outliers",
-                         category_orders={ag: r["levels"]}, color_discrete_map=color_map(ag, r["levels"]),
-                         title=f"{av} by {ag} · {asub}")
-            fig.add_trace(go.Scatter(x=r["levels"], y=r["summary"]["Mean"].tolist(), mode="markers",
-                                     name="Group mean", marker=dict(symbol="diamond", size=11, color="black")))
-            st.plotly_chart(style_fig(fig), width="stretch")
+            group_boxplot(adf, ag, av, r["levels"], r["summary"]["Mean"], asub)
             tk = None
             if r["p"] < sc.ALPHA:
-                tk = sc.tukey_hsd(adf, ag, av)
+                tk = tukey(adf, ag, av)
                 with st.container(border=True):
                     st.markdown("#### Post-hoc: Tukey HSD")
                     st.caption("The F-test says at least one tier differs; Tukey HSD shows which pairs do, while "
@@ -329,17 +335,11 @@ with tabs[5]:
     with left:
         with st.container(border=True):
             st.markdown("**Parameters**")
-            cr = st.selectbox("Row Variable (Categorical)", available(["Format", "Origin", "Release_Era"]),
-                              key="cs_row")
-            cc = st.selectbox("Column Variable (Categorical)", available(["Target_Age_Tier", "Origin", "Format"]),
-                              key="cs_col")
+            cr = st.selectbox("Row Variable (Categorical)", available(sc.CHI_ROW_COLS), key="cs_row")
+            cc = st.selectbox("Column Variable (Categorical)", available(sc.CHI_COL_COLS), key="cs_col")
             st.caption("Pearson chi-square without continuity correction, α = 0.05.")
     with right:
-        try:
-            r = sc.chi_square(df, cr, cc)
-        except ValueError as exc:
-            st.warning(str(exc))
-        else:
+        if r := run_or_warn(sc.chi_square, df, cr, cc):
             st.code(r["text"], language="text")
             o, e = st.columns(2)
             with o, st.container(border=True):
@@ -352,12 +352,11 @@ with tabs[5]:
                 st.markdown("**Expected Frequencies** (E_ij = row total × column total / n)")
                 st.dataframe(r["expected"].style.format("{:.2f}").highlight_between(
                     left=0, right=4.999, color="#FFE0E0"), width="stretch")
-            prop = r["observed"].div(r["observed"].sum(axis=1), axis=0).reset_index(names=cr)
-            long = prop.melt(id_vars=cr, var_name=cc, value_name="Proportion")
+            long = r["row_prop"].reset_index(names=cr).melt(id_vars=cr, var_name=cc, value_name="Proportion")
             levels = list(r["observed"].columns)
             fig = px.bar(long, x=cr, y="Proportion", color=cc, barmode="stack", text_auto=".0%",
                          category_orders={cc: levels, cr: list(r["observed"].index)},
-                         color_discrete_map=color_map(cc, levels),
+                         color_discrete_map=color_map(levels),
                          title=f"Proportion of {cc} within each {cr}")
             fig.update_yaxes(tickformat=".0%", range=[0, 1])
             st.plotly_chart(style_fig(fig), width="stretch")
@@ -370,18 +369,13 @@ with tabs[6]:
     with left:
         with st.container(border=True):
             st.markdown("**Parameters**")
-            ro = st.selectbox("Outcome (Numeric)", available(["IMDb_Score", "Duration", "IMDb_Votes"]),
-                              key="rg_outcome")
+            ro = st.selectbox("Outcome (Numeric)", available(sc.TEST_VALUE_COLS), key="rg_outcome")
             rp = st.multiselect("Predictors (Categorical)", available(sc.REGRESSION_PREDICTORS),
                                 default=available(sc.REGRESSION_PREDICTORS), key="rg_predictors")
             st.caption("OLS with dummy coding; each coefficient is the difference from the reference level, "
                        "holding the other predictors constant. α = 0.05.")
     with right:
-        try:
-            r = sc.ols_regression(df, ro, rp)
-        except ValueError as exc:
-            st.warning(str(exc))
-        else:
+        if r := run_or_warn(sc.ols_regression, df, ro, rp):
             st.code(r["text"], language="text")
             c = r["coef"].drop(index="(Intercept)")
             labels = [f"{p}: {lv} vs. {r['refs'][p]}" for p, lv in zip(c["predictor"], c["level"])]
