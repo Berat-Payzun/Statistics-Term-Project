@@ -4,6 +4,7 @@ import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
+from scipy import stats
 
 import stats_core as sc
 
@@ -136,10 +137,31 @@ def interpretation(md: str, title: str = "Interpretation"):
         st.markdown(md)
 
 
-def hypotheses_box(slot, h: dict):
-    """Formal H0 / Ha for the current selections, rendered at the top of a test page."""
+STEP_ICONS = {1: "①", 2: "②", 3: "③", 4: "④", 5: "⑤"}
+STATUS_ICONS = {"ok": "✅", "warn": "⚠️", "info": "ℹ️"}
+
+
+def step_header(n: int, title: str):
+    st.markdown(f"#### {STEP_ICONS[n]} {title}")
+
+
+def question_box(slot, kind: str, params: dict, subset: str, fallback: str):
+    """① Question: the research question these selections answer, or what is being explored."""
+    rq = sc.match_research_question(kind, params, subset)
     with slot, st.container(border=True):
-        st.markdown("#### Formal Hypotheses")
+        step_header(1, "Question")
+        if rq:
+            st.markdown(f"This page answers **{rq['id']}** — {rq['question']}")
+            st.caption(rq["why"])
+        else:
+            st.markdown(fallback)
+            st.caption("These selections do not match one of the research questions listed on the Overview tab.")
+
+
+def hypotheses_box(slot, h: dict):
+    """② Hypotheses: formal H0 / Ha for the current selections."""
+    with slot, st.container(border=True):
+        step_header(2, "Hypotheses")
         c0, ca = st.columns(2)
         with c0:
             st.markdown("**Null hypothesis (H₀)**")
@@ -152,14 +174,69 @@ def hypotheses_box(slot, h: dict):
         st.markdown(f"Significance level **α = {sc.ALPHA}** · {h['note']}")
 
 
-def proposition_box(out: dict):
-    """Bottom-of-page 'Business Proposition & What This Data Means' section."""
+def qq_figure(name: str, values) -> go.Figure:
+    (theo, sample), (slope, intercept, _) = stats.probplot(values, dist="norm")
+    fig = go.Figure([
+        go.Scatter(x=theo, y=sample, mode="markers", marker=dict(size=6, color=PALETTE[0]), name="Titles"),
+        go.Scatter(x=theo, y=slope * theo + intercept, mode="lines", line=dict(color=PALETTE[1]),
+                   name="Normal reference"),
+    ])
+    fig.update_layout(title=f"Normal Q-Q plot · {name}", xaxis_title="Theoretical quantiles",
+                      yaxis_title="Sample values", showlegend=False)
+    return style_fig(fig, 320)
+
+
+def assumptions_box(slot, out: dict, plots: str = "qq", decision: str | None = None):
+    """③ Assumptions: one ✅ / ⚠️ / ℹ️ row per check, plus optional diagnostic plots."""
+    with slot, st.container(border=True):
+        step_header(3, "Assumptions")
+        st.caption("✅ assumption met · ⚠️ read the result with caution · ℹ️ for information")
+        for c in out["checks"]:
+            st.markdown(f"{STATUS_ICONS[c['status']]} **{c['name']}**: {c['detail']}")
+        if w := out.get("welch"):
+            agree = (w["p"] < sc.ALPHA) == (decision == "Reject H0")
+            st.markdown(f"Welch's ANOVA (robust to unequal variances): F = {w['F']:.3f}, "
+                        f"df = {w['df1']:.0f}, {w['df2']:.1f}, p = {w['p']:.4g}. "
+                        + ("It agrees with the standard F-test decision." if agree else
+                           "It does **not** agree with the standard F-test; rely on Welch's result."))
+        if plots:
+            with st.expander("Show diagnostic plots"):
+                cols = st.columns(len(out["qq"]) + (1 if plots == "qq+resid" else 0))
+                for col, (name, values) in zip(cols, out["qq"].items()):
+                    col.plotly_chart(qq_figure(name, values), width="stretch")
+                if plots == "qq+resid":
+                    fig = px.scatter(x=out["fitted"], y=out["resid"], labels={"x": "Fitted values", "y": "Residuals"},
+                                     title="Residuals vs. fitted", color_discrete_sequence=[PALETTE[0]])
+                    fig.add_hline(y=0, line_dash="dash", line_color="#57606A")
+                    cols[-1].plotly_chart(style_fig(fig, 320), width="stretch")
+
+
+def meaning_box(out: dict, decision: str):
+    """⑤ Meaning: decision badge, bottom line, what the data means, business proposition, learn more."""
     with st.container(border=True):
-        st.markdown("### Business Proposition & What This Data Means")
+        step_header(5, "Meaning: Business Proposition & What This Data Means")
+        if decision == "Reject H0":
+            bg, text = "#E6F4EA", "Reject H0: evidence of a difference/association"
+        else:
+            bg, text = "#F0F2F5", "Fail to reject H0: no evidence of a difference/association"
+        st.markdown(f"<span style='background:{bg};padding:0.3rem 0.7rem;border-radius:0.4rem;"
+                    f"font-weight:600'>{text}</span>", unsafe_allow_html=True)
+        st.markdown(f"**Bottom line:** {out['bottom']}")
         st.markdown("##### What This Data Means")
         st.markdown(out["means"])
         st.markdown("##### Actionable Business Proposition for Netflix")
         st.markdown(out["proposition"])
+        if out["learn_more"]:
+            with st.expander("Learn more"):
+                st.markdown(out["learn_more"])
+
+
+def test_page_slots():
+    """Containers in reading order: question, hypotheses, [parameters | assumptions], result, meaning."""
+    q_slot, h_slot = st.container(), st.container()
+    left, a_slot = st.columns([1, 3])
+    res = st.container()
+    return q_slot, h_slot, left, a_slot, res
 
 
 def takeaways_box(md: str):
@@ -314,8 +391,7 @@ with tabs[2]:
 
 # ------------------------------------------------------------- Two-Sample t-Test
 with tabs[3]:
-    top = st.container()
-    left, right = st.columns([1, 3])
+    q_slot, h_slot, left, a_slot, res = test_page_slots()
     with left:
         with st.container(border=True):
             st.markdown("**Parameters**")
@@ -324,21 +400,23 @@ with tabs[3]:
             tsub = subset_picker("tt_subset", tg)
             st.caption("Welch's test does not assume equal variances. Two-sided, α = 0.05.")
     tdf = sc.subset_by_format(df, tsub)
-    hypotheses_box(top, sc.t_test_hypotheses(tg, tv, sc.ordered_levels(tdf[tg], tg), tsub))
-    with right:
+    question_box(q_slot, "t", {"group": tg, "value": tv}, tsub, f"Exploring: does {tv} differ by {tg}?")
+    hypotheses_box(h_slot, sc.t_test_hypotheses(tg, tv, sc.ordered_levels(tdf[tg], tg), tsub))
+    with res:
+        step_header(4, "Result")
         if r := run_or_warn(sc.welch_t_test, tdf, tg, tv):
             if caveat := sc.duration_caveat(tv, tg, tsub):
                 st.warning(caveat, icon="⚠️")
             st.code(r["text"], language="text")
             group_boxplot(tdf, tg, tv, r["levels"], r["means"], tsub)
     if r:
-        proposition_box(sc.interpret_t_test(r, tdf))
+        assumptions_box(a_slot, sc.t_test_assumptions(tdf, tg, tv), "qq")
+        meaning_box(sc.interpret_t_test(r, tdf), r["decision"])
 
 
 # ----------------------------------------------------------------- One-Way ANOVA
 with tabs[4]:
-    top = st.container()
-    left, right = st.columns([1, 3])
+    q_slot, h_slot, left, a_slot, res = test_page_slots()
     with left:
         with st.container(border=True):
             st.markdown("**Parameters**")
@@ -347,8 +425,10 @@ with tabs[4]:
             asub = subset_picker("an_subset", ag)
             st.caption("F-test via scipy.stats.f_oneway, α = 0.05.")
     adf = sc.subset_by_format(df, asub)
-    hypotheses_box(top, sc.anova_hypotheses(ag, av, sc.ordered_levels(adf[ag], ag), asub))
-    with right:
+    question_box(q_slot, "anova", {"group": ag, "value": av}, asub, f"Exploring: does {av} differ by {ag}?")
+    hypotheses_box(h_slot, sc.anova_hypotheses(ag, av, sc.ordered_levels(adf[ag], ag), asub))
+    with res:
+        step_header(4, "Result")
         if r := run_or_warn(sc.one_way_anova, adf, ag, av):
             if caveat := sc.duration_caveat(av, ag, asub):
                 st.warning(caveat, icon="⚠️")
@@ -369,21 +449,23 @@ with tabs[4]:
             else:
                 st.caption("Post-hoc comparisons not run: the F-test is not significant.")
     if r:
-        proposition_box(sc.interpret_anova(r, tk, adf))
+        assumptions_box(a_slot, sc.anova_assumptions(adf, ag, av), "qq", r["decision"])
+        meaning_box(sc.interpret_anova(r, tk, adf), r["decision"])
 
 
 # --------------------------------------------------------------- Chi-Square Test
 with tabs[5]:
-    top = st.container()
-    left, right = st.columns([1, 3])
+    q_slot, h_slot, left, a_slot, res = test_page_slots()
     with left:
         with st.container(border=True):
             st.markdown("**Parameters**")
             cr = st.selectbox("Row Variable (Categorical)", available(sc.CHI_ROW_COLS), key="cs_row")
             cc = st.selectbox("Column Variable (Categorical)", available(sc.CHI_COL_COLS), key="cs_col")
             st.caption("Pearson chi-square without continuity correction, α = 0.05.")
-    hypotheses_box(top, sc.chi_square_hypotheses(cr, cc))
-    with right:
+    question_box(q_slot, "chi", {"row": cr, "col": cc}, "All titles", f"Exploring: are {cr} and {cc} related?")
+    hypotheses_box(h_slot, sc.chi_square_hypotheses(cr, cc))
+    with res:
+        step_header(4, "Result")
         if r := run_or_warn(sc.chi_square, df, cr, cc):
             st.code(r["text"], language="text")
             o, e = st.columns(2)
@@ -406,12 +488,13 @@ with tabs[5]:
             fig.update_yaxes(tickformat=".0%", range=[0, 1])
             st.plotly_chart(style_fig(fig), width="stretch")
     if r:
-        proposition_box(sc.interpret_chi_square(r, df))
+        assumptions_box(a_slot, sc.chi_square_assumptions(r), "")
+        meaning_box(sc.interpret_chi_square(r, df), r["decision"])
 
 
 # ------------------------------------------------------------ Multiple Regression
 with tabs[6]:
-    left, right = st.columns([1, 3])
+    q_slot, h_slot, left, a_slot, res = test_page_slots()
     with left:
         with st.container(border=True):
             st.markdown("**Parameters**")
@@ -420,12 +503,18 @@ with tabs[6]:
                                 default=available(sc.REGRESSION_PREDICTORS), key="rg_predictors")
             st.caption("OLS with dummy coding; each coefficient is the difference from the reference level, "
                        "holding the other predictors constant. α = 0.05.")
-    with right:
-        if r := run_or_warn(sc.ols_regression, df, ro, rp):
+    question_box(q_slot, "reg", {"outcome": ro, "predictors": rp}, "All titles", f"Exploring: what drives {ro}?")
+    hypotheses_box(h_slot, sc.regression_hypotheses({"outcome": ro}))
+    with res:
+        step_header(4, "Result")
+        r = run_or_warn(sc.ols_regression, df, ro, rp)
+        if r:
             st.code(r["text"], language="text")
             c = r["coef"].drop(index="(Intercept)")
             labels = [f"{p}: {lv} vs. {r['refs'][p]}" for p, lv in zip(c["predictor"], c["level"])]
             st.plotly_chart(ci_chart(labels, c["Estimate"], c["lwr"], c["upr"], c["Pr(>|t|)"] < sc.ALPHA,
                                      f"Adjusted effects on {ro} (95% CI; red = significant)",
                                      f"Change in {ro} vs. reference level"), width="stretch")
-            interpretation(sc.interpret_regression(r))
+    if r:
+        assumptions_box(a_slot, sc.regression_assumptions(r), "qq+resid")
+        meaning_box(sc.interpret_regression(r), r["decision"])
