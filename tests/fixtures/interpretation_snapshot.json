@@ -1,0 +1,162 @@
+[
+ {
+  "case": "t|Origin|IMDb_Score",
+  "means": "**Fail to Reject H0** (p = 0.6563 ≥ 0.05). The average IMDb score is 6.38 for US titles and 6.44 for International titles. A gap of 0.06 is within what random sampling alone would produce: the 95% CI [-0.32, 0.20] contains 0. On IMDb's 10-point scale that is 0.06 points. Practical magnitude: Cohen's d = -0.05 (negligible effect).",
+  "proposition": "**Do not reallocate licensing and production budget between US and International titles on the basis of IMDb score.** Origin does not change the expected IMDb score, so decide between International and US on cost per title, licensing terms and catalog gaps. Descriptively, on age-adjusted demand (median votes per year), International scores 871 votes/yr vs. 1,754 votes/yr for US: US leads there, so if that KPI is the goal, test Votes_Per_Year / Log_Votes directly before acting."
+ },
+ {
+  "case": "t|Origin|Votes_Per_Year",
+  "means": "**Reject H0** (p = 0.02976 < 0.05). The average IMDb votes per year since release is **7,613** for US titles versus **4,141** for International titles: US is higher by 3,472. The 95% CI for the difference [344, 6,601] excludes 0, so the gap is unlikely to be sampling noise. Practical magnitude: Cohen's d = 0.26 (**small** effect).\n\n*Note:* Votes_Per_Year is strongly right-skewed, so group means are pulled up by a few viral titles. Re-run the test on **Log_Votes** for a result that reflects the typical title.",
+  "proposition": "**Run a split strategy, not a wholesale shift.** US leads on IMDb votes per year since release, but on quality (mean IMDb score), US scores 6.38 vs. 6.44 for International, so International wins on the other KPI. Fund US for reach and audience volume, keep International for what it does better, and tie each budget line to the KPI it actually wins. The effect is small, so move budget at the margin (for example the next licensing cycle) rather than restructuring the slate."
+ },
+ {
+  "case": "t|Origin|Log_Votes",
+  "means": "**Reject H0** (p = 7.352e-06 < 0.05). The average log10 IMDb vote count is **4.22** for US titles versus **3.84** for International titles: US is higher by 0.38. The 95% CI for the difference [0.22, 0.55] excludes 0, so the gap is unlikely to be sampling noise. Practical magnitude: Cohen's d = 0.55 (**medium** effect).",
+  "proposition": "**Run a split strategy, not a wholesale shift.** US leads on log10 IMDb vote count, but on quality (mean IMDb score), US scores 6.38 vs. 6.44 for International, so International wins on the other KPI. Fund US for reach and audience volume, keep International for what it does better, and tie each budget line to the KPI it actually wins."
+ },
+ {
+  "case": "t|Origin|IMDb_Votes",
+  "means": "**Reject H0** (p = 0.003017 < 0.05). The average IMDb vote count is **79,732** for US titles versus **30,463** for International titles: US is higher by 49,269. The 95% CI for the difference [16,927, 81,612] excludes 0, so the gap is unlikely to be sampling noise. Practical magnitude: Cohen's d = 0.37 (**small** effect).\n\n*Note:* IMDb_Votes is strongly right-skewed, so group means are pulled up by a few viral titles. Re-run the test on **Log_Votes** for a result that reflects the typical title.",
+  "proposition": "**Run a split strategy, not a wholesale shift.** US leads on IMDb vote count, but on quality (mean IMDb score), US scores 6.38 vs. 6.44 for International, so International wins on the other KPI. Fund US for reach and audience volume, keep International for what it does better, and tie each budget line to the KPI it actually wins. The effect is small, so move budget at the margin (for example the next licensing cycle) rather than restructuring the slate."
+ },
+ {
+  "case": "t|Origin|Duration",
+  "means": "**Fail to Reject H0** (p = 0.7637 ≥ 0.05). The average duration (minutes) is 87.66 for US titles and 86.52 for International titles. A gap of 1.14 is within what random sampling alone would produce: the 95% CI [-6.29, 8.56] contains 0. Practical magnitude: Cohen's d = 0.03 (negligible effect).",
+  "proposition": "**No length-based adjustment needed.** Titles are similar in length across these groups, so production budgets per title and scheduling slots can be planned the same way for both."
+ },
+ {
+  "case": "t|Format|IMDb_Score",
+  "means": "**Reject H0** (p = 3.784e-14 < 0.05). The average IMDb score is **6.11** for Movie titles versus **7.20** for TV Show titles: TV Show is higher by 1.09. The 95% CI for the difference [-1.35, -0.83] excludes 0, so the gap is unlikely to be sampling noise. On IMDb's 10-point scale that is 1.09 points. Practical magnitude: Cohen's d = -1.05 (**large** effect).",
+  "proposition": "**Run a split strategy, not a wholesale shift.** TV Show leads on IMDb score, but on age-adjusted demand (median votes per year), TV Show scores 775 votes/yr vs. 1,350 votes/yr for Movie, so Movie wins on the other KPI. Fund TV Show for quality, critical reputation and retention, keep Movie for what it does better, and tie each budget line to the KPI it actually wins."
+ },
+ {
+  "case": "t|Format|Votes_Per_Year",
+  "means": "**Fail to Reject H0** (p = 0.3965 ≥ 0.05). The average IMDb votes per year since release is 6,012 for Movie titles and 4,743 for TV Show titles. A gap of 1,268 is within what random sampling alone would produce: the 95% CI [-1,675, 4,212] contains 0. Practical magnitude: Cohen's d = 0.10 (negligible effect).\n\n*Note:* Votes_Per_Year is strongly right-skewed, so group means are pulled up by a few viral titles. Re-run the test on **Log_Votes** for a result that reflects the typical title.",
+  "proposition": "**Do not reallocate capital between Movies and TV Shows on the basis of IMDb votes per year since release.** Format does not change the expected IMDb votes per year since release, so decide between Movie and TV Show on cost per title, licensing terms and catalog gaps. Descriptively, on quality (mean IMDb score), Movie scores 6.11 vs. 7.20 for TV Show: TV Show leads there, so if that KPI is the goal, test IMDb_Score directly before acting."
+ },
+ {
+  "case": "t|Format|Log_Votes",
+  "means": "**Fail to Reject H0** (p = 0.2003 ≥ 0.05). The average log10 IMDb vote count is 4.04 for Movie titles and 3.92 for TV Show titles. A gap of 0.12 is within what random sampling alone would produce: the 95% CI [-0.07, 0.31] contains 0. Practical magnitude: Cohen's d = 0.17 (negligible effect).",
+  "proposition": "**Do not reallocate capital between Movies and TV Shows on the basis of log10 IMDb vote count.** Format does not change the expected log10 IMDb vote count, so decide between Movie and TV Show on cost per title, licensing terms and catalog gaps. Descriptively, on quality (mean IMDb score), Movie scores 6.11 vs. 7.20 for TV Show: TV Show leads there, so if that KPI is the goal, test IMDb_Score directly before acting."
+ },
+ {
+  "case": "t|Format|IMDb_Votes",
+  "means": "**Fail to Reject H0** (p = 0.2198 ≥ 0.05). The average IMDb vote count is 56,660 for Movie titles and 39,936 for TV Show titles. A gap of 16,724 is within what random sampling alone would produce: the 95% CI [-10,047, 43,495] contains 0. Practical magnitude: Cohen's d = 0.13 (negligible effect).\n\n*Note:* IMDb_Votes is strongly right-skewed, so group means are pulled up by a few viral titles. Re-run the test on **Log_Votes** for a result that reflects the typical title.",
+  "proposition": "**Do not reallocate capital between Movies and TV Shows on the basis of IMDb vote count.** Format does not change the expected IMDb vote count, so decide between Movie and TV Show on cost per title, licensing terms and catalog gaps. Descriptively, on quality (mean IMDb score), Movie scores 6.11 vs. 7.20 for TV Show: TV Show leads there, so if that KPI is the goal, test IMDb_Score directly before acting."
+ },
+ {
+  "case": "t|Format|Duration",
+  "means": "**Reject H0** (p < 2.2e-16). The average duration (minutes) is **103.66** for Movie titles versus **44.21** for TV Show titles: Movie is higher by 59.45. The 95% CI for the difference [54.59, 64.30] excludes 0, so the gap is unlikely to be sampling noise. Practical magnitude: Cohen's d = 3.10 (**large** effect).",
+  "proposition": "**Plan production cost and scheduling around the length gap, not quality.** Movie titles run longer on average, which raises per-title production cost and the viewing-time commitment. Duration is a format/cost characteristic rather than a success metric, so it should not move capital between Movies and TV Shows by itself; test IMDb_Score or Votes_Per_Year before reallocating."
+ },
+ {
+  "case": "t|Release_Era|IMDb_Score",
+  "means": "**Reject H0** (p = 0.02591 < 0.05). The average IMDb score is **6.56** for Legacy_Pre_2018 titles versus **6.27** for Modern_2018_Plus titles: Legacy_Pre_2018 is higher by 0.30. The 95% CI for the difference [0.04, 0.56] excludes 0, so the gap is unlikely to be sampling noise. On IMDb's 10-point scale that is 0.30 points. Practical magnitude: Cohen's d = 0.26 (**small** effect).",
+  "proposition": "**Run a split strategy, not a wholesale shift.** Legacy_Pre_2018 leads on IMDb score, but on age-adjusted demand (median votes per year), Legacy_Pre_2018 scores 719 votes/yr vs. 1,414 votes/yr for Modern_2018_Plus, so Modern_2018_Plus wins on the other KPI. Fund Legacy_Pre_2018 for quality, critical reputation and retention, keep Modern_2018_Plus for what it does better, and tie each budget line to the KPI it actually wins. The effect is small, so move budget at the margin (for example the next licensing cycle) rather than restructuring the slate."
+ },
+ {
+  "case": "t|Release_Era|Votes_Per_Year",
+  "means": "**Fail to Reject H0** (p = 0.8923 ≥ 0.05). The average IMDb votes per year since release is 5,764 for Legacy_Pre_2018 titles and 5,555 for Modern_2018_Plus titles. A gap of 209 is within what random sampling alone would produce: the 95% CI [-2,820, 3,238] contains 0. Practical magnitude: Cohen's d = 0.02 (negligible effect).\n\n*Note:* Votes_Per_Year is strongly right-skewed, so group means are pulled up by a few viral titles. Re-run the test on **Log_Votes** for a result that reflects the typical title.",
+  "proposition": "**Do not reallocate spend between library titles (pre-2018) and recent releases (2018+) on the basis of IMDb votes per year since release.** Release_Era does not change the expected IMDb votes per year since release, so decide between Legacy_Pre_2018 and Modern_2018_Plus on cost per title, licensing terms and catalog gaps. Descriptively, on quality (mean IMDb score), Legacy_Pre_2018 scores 6.56 vs. 6.27 for Modern_2018_Plus: Legacy_Pre_2018 leads there, so if that KPI is the goal, test IMDb_Score directly before acting."
+ },
+ {
+  "case": "t|Release_Era|Log_Votes",
+  "means": "**Reject H0** (p = 0.001011 < 0.05). The average log10 IMDb vote count is **4.15** for Legacy_Pre_2018 titles versus **3.87** for Modern_2018_Plus titles: Legacy_Pre_2018 is higher by 0.28. The 95% CI for the difference [0.11, 0.44] excludes 0, so the gap is unlikely to be sampling noise. Practical magnitude: Cohen's d = 0.39 (**small** effect).",
+  "proposition": "**Shift incremental spend between library titles (pre-2018) and recent releases (2018+) toward Legacy_Pre_2018.** It also leads on quality (mean IMDb score), Legacy_Pre_2018 scores 6.56 vs. 6.27 for Modern_2018_Plus, so Legacy_Pre_2018 wins on both quality and demand, a double win that justifies tilting new acquisitions and commissions toward Legacy_Pre_2018, while keeping Modern_2018_Plus at a maintenance level. The effect is small, so move budget at the margin (for example the next licensing cycle) rather than restructuring the slate."
+ },
+ {
+  "case": "t|Release_Era|IMDb_Votes",
+  "means": "**Reject H0** (p = 0.0001883 < 0.05). The average IMDb vote count is **82,163** for Legacy_Pre_2018 titles versus **23,360** for Modern_2018_Plus titles: Legacy_Pre_2018 is higher by 58,803. The 95% CI for the difference [28,397, 89,209] excludes 0, so the gap is unlikely to be sampling noise. Practical magnitude: Cohen's d = 0.45 (**small** effect).\n\n*Note:* IMDb_Votes is strongly right-skewed, so group means are pulled up by a few viral titles. Re-run the test on **Log_Votes** for a result that reflects the typical title.",
+  "proposition": "**Shift incremental spend between library titles (pre-2018) and recent releases (2018+) toward Legacy_Pre_2018.** It also leads on quality (mean IMDb score), Legacy_Pre_2018 scores 6.56 vs. 6.27 for Modern_2018_Plus, so Legacy_Pre_2018 wins on both quality and demand, a double win that justifies tilting new acquisitions and commissions toward Legacy_Pre_2018, while keeping Modern_2018_Plus at a maintenance level. The effect is small, so move budget at the margin (for example the next licensing cycle) rather than restructuring the slate."
+ },
+ {
+  "case": "t|Release_Era|Duration",
+  "means": "**Fail to Reject H0** (p = 0.6808 ≥ 0.05). The average duration (minutes) is 86.21 for Legacy_Pre_2018 titles and 87.78 for Modern_2018_Plus titles. A gap of 1.57 is within what random sampling alone would produce: the 95% CI [-9.06, 5.92] contains 0. Practical magnitude: Cohen's d = -0.05 (negligible effect).",
+  "proposition": "**No length-based adjustment needed.** Titles are similar in length across these groups, so production budgets per title and scheduling slots can be planned the same way for both."
+ },
+ {
+  "case": "anova||IMDb_Score",
+  "means": "**Fail to Reject H0** (F = 0.963, p = 0.3829 ≥ 0.05). Group means: Family 6.27 (n = 48), Teen 6.53 (n = 106), Mature 6.38 (n = 146). These differences are within what random sampling would produce. Practical magnitude: η² = 0.006, i.e. Target_Age_Tier explains 0.6% of the variation in IMDb score (**negligible** effect).\n\n**Why ANOVA instead of multiple t-tests?** Comparing 3 groups pairwise needs 3 t-tests; at α = 0.05 each, the family-wise chance of at least one false positive (Type I error) inflates to 1 − (1 − 0.05)^3 ≈ 14.3%. A single F-test keeps the overall Type I error rate at 5%.",
+  "proposition": "**Do not re-weight demographic targeting budget across the Family, Teen and Mature tiers on the basis of IMDb score.** Audience tier does not change the expected IMDb score, so balance the tiers on subscriber growth, retention and licensing cost. Descriptively: On age-adjusted demand (median votes per year) the tiers rank Teen 1,414 votes/yr, Mature 1,350 votes/yr, Family 462 votes/yr. If that KPI is the goal, run this ANOVA on Votes_Per_Year / Log_Votes before acting."
+ },
+ {
+  "case": "anova||Votes_Per_Year",
+  "means": "**Fail to Reject H0** (F = 0.958, p = 0.3848 ≥ 0.05). Group means: Family 4,502 (n = 48), Teen 4,674 (n = 106), Mature 6,750 (n = 146). These differences are within what random sampling would produce. Practical magnitude: η² = 0.006, i.e. Target_Age_Tier explains 0.6% of the variation in IMDb votes per year since release (**negligible** effect).\n\n**Why ANOVA instead of multiple t-tests?** Comparing 3 groups pairwise needs 3 t-tests; at α = 0.05 each, the family-wise chance of at least one false positive (Type I error) inflates to 1 − (1 − 0.05)^3 ≈ 14.3%. A single F-test keeps the overall Type I error rate at 5%.\n\n*Note:* Votes_Per_Year is strongly right-skewed, so group means are pulled up by a few viral titles. Re-run the test on **Log_Votes** for a result that reflects the typical title.",
+  "proposition": "**Do not re-weight demographic targeting budget across the Family, Teen and Mature tiers on the basis of IMDb votes per year since release.** Audience tier does not change the expected IMDb votes per year since release, so balance the tiers on subscriber growth, retention and licensing cost. Descriptively: On quality (mean IMDb score) the tiers rank Teen 6.53, Mature 6.38, Family 6.27. If that KPI is the goal, run this ANOVA on IMDb_Score before acting."
+ },
+ {
+  "case": "anova||Log_Votes",
+  "means": "**Fail to Reject H0** (F = 2.437, p = 0.08913 ≥ 0.05). Group means: Family 3.81 (n = 48), Teen 4.00 (n = 106), Mature 4.08 (n = 146). These differences are within what random sampling would produce. Practical magnitude: η² = 0.016, i.e. Target_Age_Tier explains 1.6% of the variation in log10 IMDb vote count (**small** effect).\n\n**Why ANOVA instead of multiple t-tests?** Comparing 3 groups pairwise needs 3 t-tests; at α = 0.05 each, the family-wise chance of at least one false positive (Type I error) inflates to 1 − (1 − 0.05)^3 ≈ 14.3%. A single F-test keeps the overall Type I error rate at 5%.",
+  "proposition": "**Do not re-weight demographic targeting budget across the Family, Teen and Mature tiers on the basis of log10 IMDb vote count.** Audience tier does not change the expected log10 IMDb vote count, so balance the tiers on subscriber growth, retention and licensing cost. Descriptively: On quality (mean IMDb score) the tiers rank Teen 6.53, Mature 6.38, Family 6.27. If that KPI is the goal, run this ANOVA on IMDb_Score before acting."
+ },
+ {
+  "case": "anova||IMDb_Votes",
+  "means": "**Fail to Reject H0** (F = 1.238, p = 0.2915 ≥ 0.05). Group means: Family 43,196 (n = 48), Teen 38,930 (n = 106), Mature 64,337 (n = 146). These differences are within what random sampling would produce. Practical magnitude: η² = 0.008, i.e. Target_Age_Tier explains 0.8% of the variation in IMDb vote count (**negligible** effect).\n\n**Why ANOVA instead of multiple t-tests?** Comparing 3 groups pairwise needs 3 t-tests; at α = 0.05 each, the family-wise chance of at least one false positive (Type I error) inflates to 1 − (1 − 0.05)^3 ≈ 14.3%. A single F-test keeps the overall Type I error rate at 5%.\n\n*Note:* IMDb_Votes is strongly right-skewed, so group means are pulled up by a few viral titles. Re-run the test on **Log_Votes** for a result that reflects the typical title.",
+  "proposition": "**Do not re-weight demographic targeting budget across the Family, Teen and Mature tiers on the basis of IMDb vote count.** Audience tier does not change the expected IMDb vote count, so balance the tiers on subscriber growth, retention and licensing cost. Descriptively: On quality (mean IMDb score) the tiers rank Teen 6.53, Mature 6.38, Family 6.27. If that KPI is the goal, run this ANOVA on IMDb_Score before acting."
+ },
+ {
+  "case": "anova||Duration",
+  "means": "**Fail to Reject H0** (F = 1.262, p = 0.2846 ≥ 0.05). Group means: Family 87.38 (n = 48), Teen 83.09 (n = 106), Mature 89.75 (n = 146). These differences are within what random sampling would produce. Practical magnitude: η² = 0.008, i.e. Target_Age_Tier explains 0.8% of the variation in duration (minutes) (**negligible** effect).\n\n**Why ANOVA instead of multiple t-tests?** Comparing 3 groups pairwise needs 3 t-tests; at α = 0.05 each, the family-wise chance of at least one false positive (Type I error) inflates to 1 − (1 − 0.05)^3 ≈ 14.3%. A single F-test keeps the overall Type I error rate at 5%.",
+  "proposition": "**No length-based adjustment needed across tiers.** Titles are similar in length for every audience, so per-title production budgets need not vary by tier."
+ },
+ {
+  "case": "chi|Format|Target_Age_Tier",
+  "means": "**Fail to Reject H0** (X² = 4.826, df = 2, p = 0.08953 ≥ 0.05). There is no evidence of an association between Format and Target_Age_Tier: the Target_Age_Tier mix is statistically the same across Format categories (Cramér's V = 0.127).\n\nTarget_Age_Tier mix within each Format:\n- **Movie** (n = 216): Family 18%, Teen 32%, Mature 50%\n- **TV Show** (n = 84): Family 11%, Teen 44%, Mature 45%",
+  "proposition": "**Plan Format and Target_Age_Tier decisions independently.** The catalog is already balanced on these two dimensions, so a decision on Format (e.g. what to license) does not lock in a particular Target_Age_Tier profile. Keep the current mix and use quality and demand KPIs to decide where to add titles."
+ },
+ {
+  "case": "chi|Format|Origin",
+  "means": "**Fail to Reject H0** (X² = 0.910, df = 1, p = 0.34 ≥ 0.05). There is no evidence of an association between Format and Origin: the Origin mix is statistically the same across Format categories (Cramér's V = 0.055).\n\nOrigin mix within each Format:\n- **Movie** (n = 216): US 45%, International 55%\n- **TV Show** (n = 84): US 39%, International 61%",
+  "proposition": "**Plan Format and Origin decisions independently.** The catalog is already balanced on these two dimensions, so a decision on Format (e.g. what to license) does not lock in a particular Origin profile. Keep the current mix and use quality and demand KPIs to decide where to add titles."
+ },
+ {
+  "case": "chi|Origin|Target_Age_Tier",
+  "means": "**Reject H0** (X² = 15.601, df = 2, p = 0.0004095 < 0.05). Origin and Target_Age_Tier are associated (weak association, Cramér's V = 0.228). The Target_Age_Tier mix differs by Origin:\n- **US** (n = 131): Family 24%, Teen 25%, Mature 51%\n- **International** (n = 169): Family 10%, Teen 43%, Mature 47%\n\nMost over-represented: **US × Family** (31 titles vs. 21.0 expected under independence). Most under-represented: **US × Teen** (33 vs. 46.3 expected).",
+  "proposition": "**Plan Origin and Target_Age_Tier jointly.** The catalog leans toward US × Family content and is thin on US × Teen. Those 33 US × Teen titles average IMDb 6.55 (catalog 6.41) and a median 3,500 votes/yr (catalog 1,223). They outperform the catalog on quality and demand, so this gap is a **white-space opportunity**: commission or license more US × Teen titles. The association is weak, so rebalance at the margin rather than overhauling the portfolio."
+ },
+ {
+  "case": "chi|Origin|Format",
+  "means": "**Fail to Reject H0** (X² = 0.910, df = 1, p = 0.34 ≥ 0.05). There is no evidence of an association between Origin and Format: the Format mix is statistically the same across Origin categories (Cramér's V = 0.055).\n\nFormat mix within each Origin:\n- **US** (n = 131): Movie 75%, TV Show 25%\n- **International** (n = 169): Movie 70%, TV Show 30%",
+  "proposition": "**Plan Origin and Format decisions independently.** The catalog is already balanced on these two dimensions, so a decision on Origin (e.g. what to license) does not lock in a particular Format profile. Keep the current mix and use quality and demand KPIs to decide where to add titles."
+ },
+ {
+  "case": "chi|Release_Era|Target_Age_Tier",
+  "means": "**Reject H0** (X² = 9.010, df = 2, p = 0.01106 < 0.05). Release_Era and Target_Age_Tier are associated (weak association, Cramér's V = 0.173). The Target_Age_Tier mix differs by Release_Era:\n- **Legacy_Pre_2018** (n = 146): Family 22%, Teen 29%, Mature 49%\n- **Modern_2018_Plus** (n = 154): Family 10%, Teen 41%, Mature 49%\n\nMost over-represented: **Legacy_Pre_2018 × Family** (32 titles vs. 23.4 expected under independence). Most under-represented: **Modern_2018_Plus × Family** (16 vs. 24.6 expected).",
+  "proposition": "**Plan Release_Era and Target_Age_Tier jointly.** The catalog leans toward Legacy_Pre_2018 × Family content and is thin on Modern_2018_Plus × Family. Those 16 Modern_2018_Plus × Family titles average IMDb 6.63 (catalog 6.41) and a median 1,367 votes/yr (catalog 1,223). They outperform the catalog on quality and demand, so this gap is a **white-space opportunity**: commission or license more Modern_2018_Plus × Family titles. The association is weak, so rebalance at the margin rather than overhauling the portfolio."
+ },
+ {
+  "case": "chi|Release_Era|Origin",
+  "means": "**Reject H0** (X² = 8.135, df = 1, p = 0.004341 < 0.05). Release_Era and Origin are associated (weak association, Cramér's V = 0.165). The Origin mix differs by Release_Era:\n- **Legacy_Pre_2018** (n = 146): US 52%, International 48%\n- **Modern_2018_Plus** (n = 154): US 36%, International 64%\n\nMost over-represented: **Legacy_Pre_2018 × US** (76 titles vs. 63.8 expected under independence). Most under-represented: **Modern_2018_Plus × US** (55 vs. 67.2 expected).",
+  "proposition": "**Plan Release_Era and Origin jointly.** The catalog leans toward Legacy_Pre_2018 × US content and is thin on Modern_2018_Plus × US. Those 55 Modern_2018_Plus × US titles average IMDb 6.11 (catalog 6.41) and a median 1,754 votes/yr (catalog 1,223). They outperform the catalog on demand, so this gap is a **white-space opportunity**: commission or license more Modern_2018_Plus × US titles. The association is weak, so rebalance at the margin rather than overhauling the portfolio."
+ },
+ {
+  "case": "chi|Release_Era|Format",
+  "means": "**Fail to Reject H0** (X² = 0.001, df = 1, p = 0.9754 ≥ 0.05). There is no evidence of an association between Release_Era and Format: the Format mix is statistically the same across Release_Era categories (Cramér's V = 0.002).\n\nFormat mix within each Release_Era:\n- **Legacy_Pre_2018** (n = 146): Movie 72%, TV Show 28%\n- **Modern_2018_Plus** (n = 154): Movie 72%, TV Show 28%",
+  "proposition": "**Plan Release_Era and Format decisions independently.** The catalog is already balanced on these two dimensions, so a decision on Release_Era (e.g. what to license) does not lock in a particular Format profile. Keep the current mix and use quality and demand KPIs to decide where to add titles."
+ },
+ {
+  "case": "reg||IMDb_Score",
+  "means": "**Reject H0** (F = 14.757, p = 6.436e-13 < 0.05). Together, Format, Origin, Target_Age_Tier, Release_Era explain **20.1%** of the variation in IMDb score (adjusted R² = 18.7%, n = 300).\n\n**Effects that survive adjustment:**\n- Holding the other variables constant, **TV Show** titles are 1.07 higher on IMDb score than **Movie** titles (p = 3.443e-14, 95% CI [0.81, 1.34]).\n- Holding the other variables constant, **Modern_2018_Plus** titles are 0.32 lower on IMDb score than **Legacy_Pre_2018** titles (p = 0.01036, 95% CI [-0.56, -0.08]).\n\nNo significant independent effect for: Origin, Target_Age_Tier.\n\n**Why this matters:** a t-test or ANOVA looks at one variable at a time, so a difference there can really be caused by another variable (e.g. Duration could differ by Age Tier only because Mature titles are more often TV shows). An effect that is significant in a single-variable test but not here was likely driven by the other variables. Because the titles are an observational sample, these are adjusted associations, not proof of cause and effect.\n\n**Netflix takeaway:** base IMDb score decisions on the effects that remain significant here; treat the others as side effects of the catalog mix rather than levers to invest in.",
+  "proposition": ""
+ },
+ {
+  "case": "reg||Votes_Per_Year",
+  "means": "**Fail to Reject H0** (F = 1.494, p = 0.1917 ≥ 0.05). Together, Format, Origin, Target_Age_Tier, Release_Era explain **2.5%** of the variation in IMDb votes per year since release (adjusted R² = 0.8%, n = 300).\n\n**Effects that survive adjustment:**\n- Holding the other variables constant, **International** titles are 3,590.77 lower on IMDb votes per year since release than **US** titles (p = 0.02578, 95% CI [-6,744.48, -437.06]).\n\nNo significant independent effect for: Format, Release_Era, Target_Age_Tier.\n\n**Why this matters:** a t-test or ANOVA looks at one variable at a time, so a difference there can really be caused by another variable (e.g. Duration could differ by Age Tier only because Mature titles are more often TV shows). An effect that is significant in a single-variable test but not here was likely driven by the other variables. Because the titles are an observational sample, these are adjusted associations, not proof of cause and effect.\n\n**Netflix takeaway:** base IMDb votes per year since release decisions on the effects that remain significant here; treat the others as side effects of the catalog mix rather than levers to invest in.",
+  "proposition": ""
+ },
+ {
+  "case": "reg||Log_Votes",
+  "means": "**Reject H0** (F = 9.059, p = 5.025e-08 < 0.05). Together, Format, Origin, Target_Age_Tier, Release_Era explain **13.4%** of the variation in log10 IMDb vote count (adjusted R² = 11.9%, n = 300).\n\n**Effects that survive adjustment:**\n- Holding the other variables constant, **International** titles are 0.39 lower on log10 IMDb vote count than **US** titles (p = 3.467e-06, 95% CI [-0.55, -0.23]).\n- Holding the other variables constant, **Teen** titles are 0.40 higher on log10 IMDb vote count than **Family** titles (p = 0.001202, 95% CI [0.16, 0.65]).\n- Holding the other variables constant, **Mature** titles are 0.39 higher on log10 IMDb vote count than **Family** titles (p = 0.0007223, 95% CI [0.17, 0.62]).\n- Holding the other variables constant, **Modern_2018_Plus** titles are 0.26 lower on log10 IMDb vote count than **Legacy_Pre_2018** titles (p = 0.001407, 95% CI [-0.42, -0.10]).\n\nNo significant independent effect for: Format.\n\n**Why this matters:** a t-test or ANOVA looks at one variable at a time, so a difference there can really be caused by another variable (e.g. Duration could differ by Age Tier only because Mature titles are more often TV shows). An effect that is significant in a single-variable test but not here was likely driven by the other variables. Because the titles are an observational sample, these are adjusted associations, not proof of cause and effect.\n\n**Netflix takeaway:** base log10 IMDb vote count decisions on the effects that remain significant here; treat the others as side effects of the catalog mix rather than levers to invest in.",
+  "proposition": ""
+ },
+ {
+  "case": "reg||IMDb_Votes",
+  "means": "**Reject H0** (F = 5.393, p = 9.201e-05 < 0.05). Together, Format, Origin, Target_Age_Tier, Release_Era explain **8.4%** of the variation in IMDb vote count (adjusted R² = 6.8%, n = 300).\n\n**Effects that survive adjustment:**\n- Holding the other variables constant, **International** titles are 42,425.34 lower on IMDb vote count than **US** titles (p = 0.006739, 95% CI [-73,023.02, -11,827.65]).\n- Holding the other variables constant, **Modern_2018_Plus** titles are 54,994.31 lower on IMDb vote count than **Legacy_Pre_2018** titles (p = 0.0003649, 95% CI [-85,007.12, -24,981.50]).\n\nNo significant independent effect for: Format, Target_Age_Tier.\n\n**Why this matters:** a t-test or ANOVA looks at one variable at a time, so a difference there can really be caused by another variable (e.g. Duration could differ by Age Tier only because Mature titles are more often TV shows). An effect that is significant in a single-variable test but not here was likely driven by the other variables. Because the titles are an observational sample, these are adjusted associations, not proof of cause and effect.\n\n**Netflix takeaway:** base IMDb vote count decisions on the effects that remain significant here; treat the others as side effects of the catalog mix rather than levers to invest in.",
+  "proposition": ""
+ },
+ {
+  "case": "reg||Duration",
+  "means": "**Reject H0** (F = 117.479, p < 2.2e-16). Together, Format, Origin, Target_Age_Tier, Release_Era explain **66.6%** of the variation in duration (minutes) (adjusted R² = 66.1%, n = 300).\n\n**Effects that survive adjustment:**\n- Holding the other variables constant, **TV Show** titles are 59.79 lower on duration (minutes) than **Movie** titles (p < 2.2e-16, 95% CI [-64.68, -54.90]).\n- Holding the other variables constant, **Mature** titles are 6.38 higher on duration (minutes) than **Family** titles (p = 0.04992, 95% CI [0.00, 12.75]).\n\nNo significant independent effect for: Origin, Release_Era.\n\n**Why this matters:** a t-test or ANOVA looks at one variable at a time, so a difference there can really be caused by another variable (e.g. Duration could differ by Age Tier only because Mature titles are more often TV shows). An effect that is significant in a single-variable test but not here was likely driven by the other variables. Because the titles are an observational sample, these are adjusted associations, not proof of cause and effect.\n\n**Netflix takeaway:** base duration (minutes) decisions on the effects that remain significant here; treat the others as side effects of the catalog mix rather than levers to invest in.",
+  "proposition": ""
+ }
+]

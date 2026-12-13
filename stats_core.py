@@ -486,9 +486,9 @@ def interpret_t_test(r: dict, df: pd.DataFrame | None = None) -> dict:
                  f"for {g1} titles and {_fmt_val(m2, value)} for {g2} titles. A gap of {_fmt_val(gap, value)} "
                  f"is within what random sampling alone would produce: the 95% CI {ci} contains 0.{scale} "
                  f"Practical magnitude: Cohen's d = {r['d']:.2f} ({mag} effect).")
-    means += _skew_note(value)
     prop = _two_group_proposition(r["p"] < ALPHA, value, group, hi, lo, mag, df)
-    return {"means": means, "proposition": prop}
+    return {"bottom": plain_answer("t", r), "means": means, "proposition": prop,
+            "learn_more": _skew_note(value).strip()}
 
 
 def _skew_note(value: str) -> str:
@@ -686,6 +686,7 @@ def interpret_anova(r: dict, tukey: dict | None = None, df: pd.DataFrame | None 
            f"at α = {ALPHA} each, the family-wise chance of at least one false positive (Type I error) "
            f"inflates to 1 − (1 − {ALPHA})^{m} ≈ {inflation:.1%}. A single F-test keeps the overall "
            f"Type I error rate at {ALPHA:.0%}.")
+    learn = (why + _skew_note(value)).strip()
 
     other = _other_dimension(value)
     profile = quality_demand_profile(df, group) if df is not None and group in df.columns else None
@@ -698,7 +699,7 @@ def interpret_anova(r: dict, tukey: dict | None = None, df: pd.DataFrame | None 
 
     if r["p"] >= ALPHA:
         means = (f"**{r['decision']}** (F = {r['F']:.3f}, {_p_vs_alpha(r['p'])}). Group means: {group_means}. "
-                 f"These differences are within what random sampling would produce. {size}{why}{_skew_note(value)}")
+                 f"These differences are within what random sampling would produce. {size}")
         if value == "Duration":
             prop = ("**No length-based adjustment needed across tiers.** Titles are similar in length for every "
                     "audience, so per-title production budgets need not vary by tier.")
@@ -709,7 +710,7 @@ def interpret_anova(r: dict, tukey: dict | None = None, df: pd.DataFrame | None 
             if cross:
                 prop += (f" Descriptively: {cross}If that KPI is the goal, run this ANOVA on "
                          f"{'Votes_Per_Year / Log_Votes' if value == QUALITY_COL else 'IMDb_Score'} before acting.")
-        return {"means": means, "proposition": prop}
+        return _anova_out(r, means, prop, learn)
 
     means = (f"**{r['decision']}** (F = {r['F']:.3f}, {_p_vs_alpha(r['p'])}). Mean {var} is not the same across "
              f"all {group} levels: {group_means}. {top} is highest and {bottom} lowest. {size}")
@@ -723,13 +724,12 @@ def interpret_anova(r: dict, tukey: dict | None = None, df: pd.DataFrame | None 
         top_pairs = t[(t["a"] == top) | (t["b"] == top)]
         tied = top_pairs[~top_pairs["Significant"]]
         best += sorted({lv for lv in list(tied["a"]) + list(tied["b"]) if lv != top})
-    means += why + _skew_note(value)
 
     if value == "Duration":
         prop = (f"**Budget production cost by tier, not quality.** {top} titles run longest on average, which raises "
                 "per-title cost and the viewer's time commitment. Duration is a cost/format characteristic, so use "
                 "it for scheduling and budgeting rather than to pick which audience to target.")
-        return {"means": means, "proposition": prop}
+        return _anova_out(r, means, prop, learn)
     if len(best) == 1:
         prop = (f"**Prioritise {top}-targeted content when {var} is the goal.** {top} titles beat every other tier "
                 f"significantly on {var}.")
@@ -747,7 +747,11 @@ def interpret_anova(r: dict, tukey: dict | None = None, df: pd.DataFrame | None 
                      f"{' / '.join(best)} for {_objective(value)}, {other_leader} for the other KPI.")
     if mag in ("negligible", "small"):
         prop += f" Because the effect is {mag}, adjust the tier mix gradually rather than restructuring the slate."
-    return {"means": means, "proposition": prop}
+    return _anova_out(r, means, prop, learn)
+
+
+def _anova_out(r: dict, means: str, prop: str, learn: str) -> dict:
+    return {"bottom": plain_answer("anova", r), "means": means, "proposition": prop, "learn_more": learn}
 
 
 def chi_square(df: pd.DataFrame, row: str, col: str) -> dict:
@@ -805,7 +809,7 @@ def interpret_chi_square(r: dict, df: pd.DataFrame | None = None) -> dict:
         prop = (f"**Plan {row} and {col} decisions independently.** The catalog is already balanced on these two "
                 f"dimensions, so a decision on {row} (e.g. what to license) does not lock in a particular {col} "
                 "profile. Keep the current mix and use quality and demand KPIs to decide where to add titles.")
-        return {"means": means, "proposition": prop}
+        return {"bottom": plain_answer("chi", r), "means": means, "proposition": prop, "learn_more": ""}
 
     resid = (obs - r["expected"]) / np.sqrt(r["expected"])
     i, j = np.unravel_index(np.nanargmax(resid.to_numpy()), resid.shape)
@@ -836,7 +840,7 @@ def interpret_chi_square(r: dict, df: pd.DataFrame | None = None) -> dict:
             prop += f" (Based on only {n_cell} titles, so treat this as a lead to investigate, not a final call.)"
     if strength in ("negligible", "weak"):
         prop += " The association is weak, so rebalance at the margin rather than overhauling the portfolio."
-    return {"means": means, "proposition": prop}
+    return {"bottom": plain_answer("chi", r), "means": means, "proposition": prop, "learn_more": ""}
 
 
 def _cell_performance(df, row, col, ri, cj):
@@ -964,7 +968,7 @@ def ols_regression(df: pd.DataFrame, outcome: str, predictors: list[str]) -> dic
     return r
 
 
-def interpret_regression(r: dict) -> str:
+def interpret_regression(r: dict) -> dict:
     var = LABELS.get(r["outcome"], r["outcome"])
     terms = r["coef"].drop(index="(Intercept)")
     sig = terms[terms["Pr(>|t|)"] < ALPHA]
@@ -984,14 +988,23 @@ def interpret_regression(r: dict) -> str:
         body = "\n\nNo single predictor has a significant effect once the others are held constant."
     if nonsig:
         body += f"\n\nNo significant independent effect for: {', '.join(nonsig)}."
-    return (head + body +
-            "\n\n**Why this matters:** a t-test or ANOVA looks at one variable at a time, so a difference there "
+    learn = ("**Why this matters:** a t-test or ANOVA looks at one variable at a time, so a difference there "
             "can really be caused by another variable (e.g. Duration could differ by Age Tier only because "
             "Mature titles are more often TV shows). An effect that is significant in a single-variable test but not "
             "here was likely driven by the other variables. Because the titles are an observational sample, "
-            "these are adjusted associations, not proof of cause and effect.\n\n"
-            f"**Netflix takeaway:** base {var} decisions on the effects that remain significant here; treat the "
+            "these are adjusted associations, not proof of cause and effect.")
+    prop = (f"**Netflix takeaway:** base {var} decisions on the effects that remain significant here; treat the "
             "others as side effects of the catalog mix rather than levers to invest in.")
+    return {"bottom": plain_answer("reg", r), "means": head + body, "proposition": prop, "learn_more": learn}
+
+
+def regression_hypotheses(r: dict) -> dict:
+    var = LABELS.get(r["outcome"], r["outcome"])
+    return {"h0_tex": r"H_0:\ \beta_1 = \beta_2 = \dots = \beta_k = 0",
+            "ha_tex": r"H_a:\ \text{at least one } \beta_j \neq 0",
+            "h0": f"None of the selected characteristics changes the expected {var}.",
+            "ha": f"At least one selected characteristic changes the expected {var}.",
+            "note": f"β = effect of each dummy term vs. its reference level · overall F-test · α = {ALPHA}"}
 
 
 # ------------------------------------------------------------ assumption checks
@@ -1168,6 +1181,23 @@ def regression_assumptions(r: dict) -> dict:
                                       "assumption does not apply.")
     return {"checks": [_independence(), norm, bp, mc, lin], "qq": {"Residuals": resid},
             "fitted": fitted, "resid": resid, "vif": vif}
+
+
+GLOSSARY = {
+    "H0 / Ha": "The null hypothesis H0 says there is no difference or association; the alternative Ha says there is.",
+    "α (significance level)": "The false-alarm risk we accept, here 5%: we reject H0 only when p is below 0.05.",
+    "p-value": "How surprising the data would be if H0 were true; a small p-value is evidence against H0.",
+    "Confidence interval": "A range of plausible values for the true difference; if a 95% interval excludes 0, "
+                           "the difference is significant at α = 0.05.",
+    "Effect size (Cohen's d, η², Cramér's V)": "How large a difference or association is in practical terms, "
+                                               "separate from whether it is statistically significant.",
+    "Welch's t-test": "A two-group comparison of means that does not assume the two groups have equal variances.",
+    "Tukey HSD": "A follow-up to ANOVA that compares every pair of groups while keeping the overall error rate at 5%.",
+    "Central Limit Theorem": "With about 30 or more observations per group, sample means are roughly normal even "
+                             "when the data are not, so tests on means stay reliable.",
+    "Skewness": "Asymmetry of a distribution; positive values mean a long upper tail of unusually high values.",
+    "Kurtosis": "Tail weight of a distribution; positive excess kurtosis means more extreme values than a normal curve.",
+}
 
 
 # ------------------------------------------------------------ research questions

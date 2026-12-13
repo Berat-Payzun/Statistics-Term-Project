@@ -1,5 +1,7 @@
 import datetime as dt
 import io
+import json
+import re
 import sys
 from pathlib import Path
 
@@ -166,7 +168,7 @@ def test_regression_full_model(demo):
     assert len(r["coef"]) == 6 and r["df_resid"] == 300 - 6
     assert 0 <= r["adj_r2"] <= r["r2"] <= 1
     assert r["refs"]["Target_Age_Tier"] == "Family"
-    assert "holding the other variables constant" in sc.interpret_regression(r).lower()
+    assert "holding the other variables constant" in sc.interpret_regression(r)["means"].lower()
     with pytest.raises(ValueError):
         sc.ols_regression(demo, "IMDb_Score", [])
     with pytest.raises(ValueError):
@@ -212,7 +214,7 @@ def test_p_value_wording(demo):
     assert sc._p_vs_alpha(0.3) == "p = 0.3 ≥ 0.05"
     r = sc.welch_t_test(demo, "Format", "Duration")  # p is far below 2.2e-16
     reg = sc.ols_regression(demo, "Duration", sc.REGRESSION_PREDICTORS)
-    texts = [r["text"], sc.interpret_t_test(r)["means"], reg["text"], sc.interpret_regression(reg),
+    texts = [r["text"], sc.interpret_t_test(r)["means"], reg["text"], sc.interpret_regression(reg)["means"],
              sc.answer_research_questions(demo).to_string()]
     assert not any("= <" in t for t in texts)
     assert "p-value < 2.2e-16" in r["text"] and "p < 2.2e-16" in sc.interpret_t_test(r)["means"]
@@ -328,3 +330,44 @@ def test_regression_assumptions_real(demo):
                                                   "Constant variance", "Multicollinearity", "Linearity"]
     assert len(out["vif"]) == 5 and (out["vif"] >= 1).all()
     assert np.allclose(r["fitted"] + r["resid"], r["y"])
+
+
+# ------------------------------------------------- interpretation text guard
+
+SNAP = json.loads((Path(__file__).parent / "fixtures" / "interpretation_snapshot.json").read_text(encoding="utf-8"))
+
+
+def _current(case, demo):
+    kind, a, b = case.split("|")
+    if kind == "t":
+        return sc.interpret_t_test(sc.welch_t_test(demo, a, b), demo)
+    if kind == "anova":
+        r = sc.one_way_anova(demo, "Target_Age_Tier", b)
+        tk = sc.tukey_hsd(demo, "Target_Age_Tier", b) if r["p"] < sc.ALPHA else None
+        return sc.interpret_anova(r, tk, demo)
+    if kind == "chi":
+        return sc.interpret_chi_square(sc.chi_square(demo, a, b), demo)
+    return sc.interpret_regression(sc.ols_regression(demo, b, sc.REGRESSION_PREDICTORS))
+
+
+@pytest.mark.parametrize("snap", SNAP, ids=[s["case"] for s in SNAP])
+def test_meaning_unchanged(snap, demo):
+    out = _current(snap["case"], demo)
+    assert set(out) == {"bottom", "means", "proposition", "learn_more"}
+    assert out["bottom"].startswith(("Yes:", "No:"))
+    old_text = snap["means"] + " " + snap["proposition"]
+    new_text = out["means"] + " " + out["proposition"] + " " + out["learn_more"]
+
+    def norm(s):
+        return " ".join(s.split())
+    for sentence in re.split(r"(?<=[.!?])\s+", norm(old_text)):
+        assert sentence in norm(new_text)
+
+
+def test_regression_hypotheses(demo):
+    h = sc.regression_hypotheses(sc.ols_regression(demo, "IMDb_Score", sc.REGRESSION_PREDICTORS))
+    assert r"\beta" in h["h0_tex"] and "= 0" in h["h0_tex"]
+
+
+def test_glossary_keys():
+    assert len(sc.GLOSSARY) == 10 and all(v.endswith(".") for v in sc.GLOSSARY.values())
