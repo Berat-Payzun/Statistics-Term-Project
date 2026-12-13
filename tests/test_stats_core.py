@@ -1,3 +1,4 @@
+import datetime as dt
 import io
 import sys
 from pathlib import Path
@@ -10,49 +11,68 @@ from scipy import stats
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import stats_core as sc  # noqa: E402
 
+DATA_PATH = sc.DATA_DIR / sc.DATA_FILE
+pytestmark = pytest.mark.skipif(not DATA_PATH.exists(), reason=f"data/{sc.DATA_FILE} not present")
+
 
 @pytest.fixture(scope="module")
 def demo():
-    return sc.make_fallback_data()
+    """The team's real dataset (fixture name kept short for the existing tests)."""
+    return sc.resolve_data()[0]
 
 
-def test_fallback_shape_and_determinism(demo):
-    assert demo.shape == (300, 9)
+def test_real_data_schema(demo):
+    assert len(demo) == 300 and demo["Title"].is_unique
     assert list(demo.columns) == sc.ALL_COLS
-    pd.testing.assert_frame_equal(demo, sc.make_fallback_data())
     for col, levels in sc.LEVEL_ORDER.items():
         assert set(demo[col]) == set(levels)
+    assert (demo["Release_Era"] == np.where(demo["Release_Year"] < 2018, "Legacy_Pre_2018",
+                                            "Modern_2018_Plus")).all()
+    assert {"23:59", "02:22"} <= set(demo["Title"])  # Excel times shown as typed
 
 
 def test_cleaning_rules():
     raw = pd.DataFrame({
-        "Title": ["10 000 timmar", "A", "A", None, "B"],
-        "Format": ["Movie"] * 5,
-        "IMDb_Score": ["7,5", "6,1", "6,1", "5.0", 8],
-        "Release_Year": [2010, 2015, 2015, 2020, 2021],
-        "Runtime_Mins": [90, 100, 100, 45, 50],
+        "Title": [" A ", "A", None, "B", dt.time(23, 59)],
+        "Format": ["Movie ", "Movie", "Movie", " TV Show", "Movie"],
+        "Origin": ["US", "US", "US", "International ", "US"],
+        "IMDb_Score": ["7,5", "6,1", "5.0", 8, 6],
+        "Release_Year": [2010, 2015, 2020, 2021, 2017],
+        "Votes_per_ Year": [1.0, 2.0, 3.0, 4.0, 5.0],
     })
-    out = sc.clean_data(raw)
-    assert "Runtime_Mins" not in out.columns and out["Duration"].tolist() == [100, 50]
-    assert list(out["Title"]) == ["A", "B"]
-    assert out["IMDb_Score"].tolist() == [6.1, 8.0]
-    assert out["Release_Era"].tolist() == ["Legacy_Pre_2018", "Modern_2018_Plus"]
+    report = {}
+    out = sc.clean_data(raw, report)
+    assert list(out["Title"]) == ["A", "B", "23:59"]
+    assert "Votes_Per_Year" in out.columns and "Votes_per_ Year" not in out.columns
+    assert report["renamed"] == {"Votes_per_ Year": "Votes_Per_Year"}
+    assert out["Format"].tolist() == ["Movie", "TV Show", "Movie"]
+    assert out["IMDb_Score"].tolist() == [7.5, 8.0, 6.0]
+    assert out["Release_Era"].tolist() == ["Legacy_Pre_2018", "Modern_2018_Plus", "Legacy_Pre_2018"]
+    assert (report["blank_titles"], report["duplicates"], report["rows_out"]) == (1, 1, 3)
+    assert report["stripped"] >= 4
+    assert "Rows analysed (n)" in sc.cleaning_log("test", report)
 
 
-def test_xlsx_multi_sheet_concat(demo):
+def test_load_reads_sayfa1_only(demo):
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as xw:
-        demo.iloc[:100].to_excel(xw, sheet_name="Member1", index=False)
-        demo.iloc[100:].to_excel(xw, sheet_name="Member2", index=False)
+        demo.iloc[:50].to_excel(xw, sheet_name="Sayfa1", index=False)
+        demo.iloc[50:].to_excel(xw, sheet_name="Other", index=False)
     buf.seek(0)
     report = {}
-    out = sc.load_data(buf, "team.xlsx", report)
-    assert len(out) == 300
-    assert report["sheets"] == {"Member1": 100, "Member2": 200}
+    assert len(sc.load_data(buf, report)) == 50
+    assert report["sheets"] == {"Sayfa1": 50}
+
+
+def test_missing_file_raises(tmp_path):
+    with pytest.raises(FileNotFoundError, match="STA TP.xlsx"):
+        sc.resolve_data(tmp_path)
+    assert not hasattr(sc, "make_fallback_data")
 
 
 def test_moments_match_scipy(demo):
     m = sc.moments(demo["IMDb_Votes"])
+    assert abs(sc.moments(demo["Log_Votes"])["skew"]) < abs(m["skew"])  # log compresses outliers
     assert m["skew"] == pytest.approx(stats.skew(demo["IMDb_Votes"]))
     assert m["kurt"] == pytest.approx(stats.kurtosis(demo["IMDb_Votes"], fisher=True))
     assert m["skew"] > 1  # lognormal votes are right-skewed
@@ -62,7 +82,7 @@ def test_moments_match_scipy(demo):
 def test_welch(demo):
     r = sc.welch_t_test(demo, "Format", "Duration")
     a = demo.loc[demo.Format == "Movie", "Duration"]
-    b = demo.loc[demo.Format == "TV_Show", "Duration"]
+    b = demo.loc[demo.Format == "TV Show", "Duration"]
     ref = stats.ttest_ind(a, b, equal_var=False)
     assert r["t"] == pytest.approx(ref.statistic)
     assert r["p"] == pytest.approx(ref.pvalue)
@@ -86,22 +106,17 @@ def test_chi_square(demo):
     ref = stats.chi2_contingency(pd.crosstab(demo.Format, demo.Target_Age_Tier), correction=False)
     assert r["chi2"] == pytest.approx(ref.statistic)
     assert r["df"] == 2
-    assert r["valid"]
+    assert r["valid"] == (r["min_expected"] >= 5)
     assert np.isclose(r["expected"].to_numpy().sum(), 300)
     with pytest.raises(ValueError):
         sc.chi_square(demo, "Format", "Format")
-
-
-def test_resolve_falls_back(tmp_path):
-    df, label, report = sc.resolve_data(tmp_path)
-    assert len(df) == 300 and "Demo" in label and report["simulated"]
 
 
 def test_subset_by_format(demo):
     assert len(sc.subset_by_format(demo, "All titles")) == 300
     movies = sc.subset_by_format(demo, "Movies only")
     tv = sc.subset_by_format(demo, "TV Shows only")
-    assert set(movies.Format) == {"Movie"} and set(tv.Format) == {"TV_Show"}
+    assert set(movies.Format) == {"Movie"} and set(tv.Format) == {"TV Show"}
     assert len(movies) + len(tv) == 300
     r = sc.one_way_anova(movies, "Target_Age_Tier", "Duration")
     assert r["summary"]["n"].sum() == len(movies)
@@ -112,29 +127,6 @@ def test_duration_caveat():
     assert "Content Subset" in sc.duration_caveat("Duration", "Target_Age_Tier", "All titles")
     assert sc.duration_caveat("Duration", "Origin", "Movies only") == ""
     assert sc.duration_caveat("IMDb_Score", "Origin", "All titles") == ""
-
-
-def test_cleaning_report():
-    raw = pd.DataFrame({
-        "Title": ["10 000 timmar", "A", "A", None, "B", ""],
-        "IMDb_Score": ["7,5", "6,1", "6,1", "5.0", "n/a", 7],
-        "Duration": [90, 100, 100, 45, "90 min", 50],
-    })
-    report = {}
-    out = sc.clean_data(raw, report)
-    assert report["rows_in"] == 6 and report["rows_out"] == len(out) == 2
-    assert (report["blank_titles"], report["template_rows"], report["duplicates"]) == (2, 1, 1)
-    assert report["unreadable"] == {"IMDb_Score": 1, "Duration": 1}
-    assert "Rows analysed (n)" in sc.cleaning_log("test", report)
-
-
-def test_resolve_prefers_xlsx_then_csv(tmp_path, demo):
-    demo.iloc[:50].to_csv(tmp_path / "netflix_clean.csv", index=False)
-    df, label, report = sc.resolve_data(tmp_path)
-    assert len(df) == 50 and "netflix_clean.csv" in label and not report["simulated"]
-    demo.iloc[:80].to_excel(tmp_path / "netflix_content_strategy_data.xlsx", index=False)
-    df, label, _ = sc.resolve_data(tmp_path)
-    assert len(df) == 80 and label.endswith(".xlsx")
 
 
 def test_tukey_matches_scipy(demo):
@@ -150,13 +142,15 @@ def test_tukey_matches_scipy(demo):
 
 def test_anova_interpretation_uses_tukey(demo):
     r = sc.one_way_anova(demo, "Target_Age_Tier", "IMDb_Score")
-    text = sc.interpret_anova(r, sc.tukey_hsd(demo, "Target_Age_Tier", "IMDb_Score"))
-    assert "Tukey HSD post-hoc" in text and "Mature-Family" in text
+    r["p"] = 0.001  # force the significant branch regardless of the data
+    out = sc.interpret_anova(r, sc.tukey_hsd(demo, "Target_Age_Tier", "IMDb_Score"), demo)
+    assert "Tukey HSD post-hoc" in out["means"] and "Mature-Family" in out["means"]
+    assert out["proposition"]
 
 
 def test_regression_single_predictor_equals_pooled_t(demo):
     r = sc.ols_regression(demo, "IMDb_Score", ["Origin"])
-    a = demo.loc[demo.Origin == "Domestic_US", "IMDb_Score"]
+    a = demo.loc[demo.Origin == "US", "IMDb_Score"]
     b = demo.loc[demo.Origin == "International", "IMDb_Score"]
     ref = stats.ttest_ind(b, a, equal_var=True)
     row = r["coef"].loc["OriginInternational"]
@@ -195,7 +189,45 @@ def test_p_value_wording(demo):
     assert sc._p_vs_alpha(0.3) == "p = 0.3 ≥ 0.05"
     r = sc.welch_t_test(demo, "Format", "Duration")  # p is far below 2.2e-16
     reg = sc.ols_regression(demo, "Duration", sc.REGRESSION_PREDICTORS)
-    texts = [r["text"], sc.interpret_t_test(r), reg["text"], sc.interpret_regression(reg),
+    texts = [r["text"], sc.interpret_t_test(r)["means"], reg["text"], sc.interpret_regression(reg),
              sc.answer_research_questions(demo).to_string()]
     assert not any("= <" in t for t in texts)
-    assert "p-value < 2.2e-16" in r["text"] and "p < 2.2e-16" in sc.interpret_t_test(r)
+    assert "p-value < 2.2e-16" in r["text"] and "p < 2.2e-16" in sc.interpret_t_test(r)["means"]
+
+
+def test_hypotheses_follow_selection():
+    h = sc.t_test_hypotheses("Origin", "IMDb_Score", ["US", "International"])
+    assert r"\mu_{\text{US}} = \mu_{\text{International}}" in h["h0_tex"] and r"\neq" in h["ha_tex"]
+    h = sc.anova_hypotheses("Target_Age_Tier", "Log_Votes", ["Family", "Teen", "Mature"])
+    assert h["h0_tex"].count("=") == 2 and "Log_Votes" in h["note"]
+    h = sc.chi_square_hypotheses("Release_Era", "Origin")
+    assert r"Release\_Era" in h["h0_tex"] and "independent" in h["h0"]
+
+
+@pytest.mark.parametrize("value", sc.TEST_VALUE_COLS)
+def test_every_test_page_has_a_proposition(demo, value):
+    for sub in sc.FORMAT_SUBSETS:
+        d = sc.subset_by_format(demo, sub)
+        for g in sc.T_TEST_GROUPS:
+            if sub != "All titles" and g == "Format":
+                continue
+            out = sc.interpret_t_test(sc.welch_t_test(d, g, value), d)
+            assert out["means"].startswith(("**Reject H0**", "**Fail to Reject H0**")) and out["proposition"]
+        r = sc.one_way_anova(d, "Target_Age_Tier", value)
+        tk = sc.tukey_hsd(d, "Target_Age_Tier", value) if r["p"] < sc.ALPHA else None
+        assert sc.interpret_anova(r, tk, d)["proposition"]
+
+
+def test_chi_square_propositions(demo):
+    for row in sc.CHI_ROW_COLS:
+        for col in sc.CHI_COL_COLS:
+            if row != col:
+                out = sc.interpret_chi_square(sc.chi_square(demo, row, col), demo)
+                assert out["means"] and out["proposition"]
+
+
+def test_takeaways(demo):
+    assert "compresses extreme viral outliers" in sc.variable_takeaways(demo, "Log_Votes")
+    assert "Taking logs cuts skewness" in sc.moments_takeaways(demo, "IMDb_Votes", sc.moments(demo["IMDb_Votes"]))
+    for var in sc.ANALYSIS_COLS:
+        assert sc.variable_takeaways(demo, var)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 from itertools import combinations
 from pathlib import Path
 
@@ -10,16 +11,15 @@ import pandas as pd
 from scipy import stats
 
 ALPHA = 0.05
-TEMPLATE_TITLE = "10 000 timmar"
 
-NUMERIC_COLS = ["IMDb_Votes", "IMDb_Score", "Duration", "Release_Year"]
-CATEGORICAL_COLS = ["Format", "Origin", "Release_Era", "Target_Age_Tier"]
-ANALYSIS_COLS = CATEGORICAL_COLS + ["Release_Year", "Duration", "IMDb_Score", "IMDb_Votes"]
+NUMERIC_COLS = ["IMDb_Score", "IMDb_Votes", "Log_Votes", "Votes_Per_Year", "Duration", "Release_Year"]
+CATEGORICAL_COLS = ["Format", "Target_Age_Tier", "Origin", "Release_Era"]
+ANALYSIS_COLS = CATEGORICAL_COLS + NUMERIC_COLS
 ALL_COLS = ["Title"] + ANALYSIS_COLS
 
 LEVEL_ORDER = {
-    "Format": ["Movie", "TV_Show"],
-    "Origin": ["Domestic_US", "International"],
+    "Format": ["Movie", "TV Show"],
+    "Origin": ["US", "International"],
     "Release_Era": ["Legacy_Pre_2018", "Modern_2018_Plus"],
     "Target_Age_Tier": ["Family", "Teen", "Mature"],
 }
@@ -27,12 +27,14 @@ LEVEL_ORDER = {
 LABELS = {
     "IMDb_Score": "IMDb score",
     "IMDb_Votes": "IMDb vote count",
+    "Log_Votes": "log10 IMDb vote count",
+    "Votes_Per_Year": "IMDb votes per year since release",
     "Duration": "duration (minutes)",
     "Release_Year": "release year",
 }
 
 # Variable choices per test (first entry is each dropdown's default).
-TEST_VALUE_COLS = ["IMDb_Score", "Duration", "IMDb_Votes"]
+TEST_VALUE_COLS = ["IMDb_Score", "Votes_Per_Year", "Log_Votes", "IMDb_Votes", "Duration"]
 T_TEST_GROUPS = ["Origin", "Format", "Release_Era"]
 ANOVA_GROUPS = ["Target_Age_Tier"]
 CHI_ROW_COLS = ["Format", "Origin", "Release_Era"]
@@ -40,63 +42,26 @@ CHI_COL_COLS = ["Target_Age_Tier", "Origin", "Format"]
 
 # Duration means different things per format (movie length vs. episode length), so mixed-format
 # comparisons of Duration are confounded by Format. Tabs 4-5 let the user analyse one format at a time.
-FORMAT_SUBSETS = {"All titles": None, "Movies only": "Movie", "TV Shows only": "TV_Show"}
+FORMAT_SUBSETS = {"All titles": None, "Movies only": "Movie", "TV Shows only": "TV Show"}
 SUBSET_HELP = "Duration is movie runtime vs. TV episode length; analyse one format to avoid comparing the two."
 
 DATA_DIR = Path(__file__).parent / "data"
-DEFAULT_FILES = ["netflix_content_strategy_data.xlsx", "netflix_clean.csv"]
+DATA_FILE = "STA TP.xlsx"
+DATA_SHEET = "Sayfa1"
+COLUMN_RENAMES = {"Votes_per_ Year": "Votes_Per_Year", "Votes_per_Year": "Votes_Per_Year",
+                  "Runtime_Mins": "Duration"}
+STRING_COLS = ["Title", "Format", "Target_Age_Tier", "Origin"]
 
 
 # --------------------------------------------------------------------------- data
 
-def make_fallback_data(n: int = 300, seed: int = 42) -> pd.DataFrame:
-    """Realistic stratified demo dataset so every tab works before real data is loaded."""
-    np.random.seed(seed)
-    fmt = np.array(["Movie"] * (n * 6 // 10) + ["TV_Show"] * (n - n * 6 // 10))
-    np.random.shuffle(fmt)
-    origin = np.where(np.arange(n) % 2 == 0, "Domestic_US", "International")
-    np.random.shuffle(origin)
-
-    # Age tier depends on format (TV shows lean Mature) -> chi-square association to discover.
-    tiers = np.array(LEVEL_ORDER["Target_Age_Tier"])
-    age = np.where(
-        fmt == "Movie",
-        np.random.choice(tiers, n, p=[0.35, 0.30, 0.35]),
-        np.random.choice(tiers, n, p=[0.15, 0.25, 0.60]),
-    )
-
-    year = np.random.randint(2008, 2025, n)
-    era = np.where(year < 2018, "Legacy_Pre_2018", "Modern_2018_Plus")
-
-    runtime = np.where(
-        fmt == "Movie", np.random.normal(108, 18, n), np.random.normal(46, 12, n)
-    ).clip(20, 200).round().astype(int)
-
-    tier_effect = pd.Series(age).map({"Family": -0.25, "Teen": 0.0, "Mature": 0.30}).to_numpy()
-    origin_effect = np.where(origin == "International", 0.12, 0.0)
-    score = (6.5 + tier_effect + origin_effect + np.random.normal(0, 0.85, n)).clip(1, 10).round(1)
-
-    votes = np.random.lognormal(mean=10.3, sigma=1.1, size=n)
-    votes = (votes * np.where(origin == "Domestic_US", 1.6, 1.0)).round().astype(int)
-
-    return pd.DataFrame({
-        "Title": [f"Demo Title {i:03d}" for i in range(1, n + 1)],
-        "Format": fmt,
-        "Origin": origin,
-        "Release_Era": era,
-        "Target_Age_Tier": age,
-        "Release_Year": year,
-        "Duration": runtime,
-        "IMDb_Score": score,
-        "IMDb_Votes": votes,
-    })
-
-
-# Text normalisation before numeric parsing: IMDb_Score uses decimal commas; the others may use
+# Text normalisation before numeric parsing: IMDb_Score may use decimal commas; the others may use
 # thousands separators or stray spaces.
 NUMERIC_CLEANUP = {
     "IMDb_Score": (",", "."),
     "IMDb_Votes": (r"[\s,]", ""),
+    "Log_Votes": (",", "."),
+    "Votes_Per_Year": (",", "."),
     "Duration": (r"[\s,]", ""),
     "Release_Year": (r"[\s,]", ""),
 }
@@ -104,27 +69,48 @@ NUMERIC_CLEANUP = {
 
 def _to_numeric(raw: pd.Series, pattern: str, repl: str) -> tuple[pd.Series, int]:
     """Parse text to numbers; also return how many non-blank cells could not be read."""
+    if pd.api.types.is_numeric_dtype(raw):
+        return raw.astype(float) if raw.isna().any() else raw, 0
     parsed = pd.to_numeric(raw.astype(str).str.replace(pattern, repl, regex=True).str.strip(), errors="coerce")
     had_value = raw.notna() & raw.astype(str).str.strip().ne("")
     return parsed, int((had_value & parsed.isna()).sum())
 
 
+def _title_text(v):
+    """Excel turns titles such as '23:59' into times; show them as typed rather than '23:59:00'."""
+    if isinstance(v, (dt.time, dt.datetime)):
+        return v.strftime("%H:%M") if isinstance(v, dt.time) else v.strftime("%Y-%m-%d")
+    return v
+
+
 def clean_data(df: pd.DataFrame, report: dict | None = None) -> pd.DataFrame:
-    """Apply the cleaning rules; if `report` is given, record what each step removed or could not read."""
+    """Apply the cleaning rules; if `report` is given, record what each step changed or removed."""
     report = {} if report is None else report
     df = df.copy()
     df.columns = [str(c).strip() for c in df.columns]
+    renames = {k: v for k, v in COLUMN_RENAMES.items() if k in df.columns and v not in df.columns}
+    df = df.rename(columns=renames)
+    report["renamed"] = renames
     if "Title" not in df.columns:
         raise ValueError("Data must contain a 'Title' column.")
     report["rows_in"] = len(df)
 
-    df.rename(columns={"Runtime_Mins": "Duration"}, inplace=True)
-    df["Title"] = df["Title"].astype("string").str.strip()
+    # 1. Strip whitespace from the text columns.
+    df["Title"] = df["Title"].map(_title_text)
+    stripped = 0
+    for col in [c for c in STRING_COLS if c in df.columns]:
+        s = df[col].astype("string")
+        clean = s.str.strip()
+        stripped += int((s != clean).fillna(False).sum())
+        df[col] = clean
+    report["stripped"] = stripped
+
     title = df["Title"].fillna("")
-    blank, template = title.eq(""), title.eq(TEMPLATE_TITLE)
+    blank = title.eq("")
     report["blank_titles"] = int(blank.sum())
-    report["template_rows"] = int(template.sum())
-    df = df[~blank & ~template]
+    df = df[~blank]
+
+    # 2. Drop duplicate titles.
     before = len(df)
     df = df.drop_duplicates(subset=["Title"])
     report["duplicates"] = before - len(df)
@@ -133,13 +119,11 @@ def clean_data(df: pd.DataFrame, report: dict | None = None) -> pd.DataFrame:
     for col, (pattern, repl) in NUMERIC_CLEANUP.items():
         if col in df.columns:
             df[col], report["unreadable"][col] = _to_numeric(df[col], pattern, repl)
-    for col in CATEGORICAL_COLS:
-        if col in df.columns:
-            df[col] = df[col].astype("string").str.strip()
 
-    if "Release_Era" not in df.columns and "Release_Year" in df.columns:
-        df["Release_Era"] = np.where(df["Release_Year"] < 2018, "Legacy_Pre_2018", "Modern_2018_Plus")
-        df.loc[df["Release_Year"].isna(), "Release_Era"] = pd.NA
+    # 3. Derive Release_Era from Release_Year.
+    if "Release_Year" in df.columns:
+        era = np.where(df["Release_Year"] < 2018, "Legacy_Pre_2018", "Modern_2018_Plus")
+        df["Release_Era"] = pd.Series(era, index=df.index, dtype="string").mask(df["Release_Year"].isna())
 
     report["rows_out"] = len(df)
     ordered = [c for c in ALL_COLS if c in df.columns]
@@ -147,23 +131,13 @@ def clean_data(df: pd.DataFrame, report: dict | None = None) -> pd.DataFrame:
     return df[ordered + extra].reset_index(drop=True)
 
 
-def load_data(source, name: str | None = None, report: dict | None = None) -> pd.DataFrame:
-    """Load an .xlsx (all sheets concatenated) or .csv from a path or file-like object."""
+def load_data(source, report: dict | None = None, sheet: str = DATA_SHEET) -> pd.DataFrame:
+    """Read one sheet of the project workbook (path or file-like object) and clean it."""
     report = {} if report is None else report
-    name = (name or str(source)).lower()
-    if name.endswith((".xlsx", ".xls")):
-        sheets = pd.read_excel(source, sheet_name=None)
-        report["sheets"] = {str(k): len(v) for k, v in sheets.items()}
-        raw = pd.concat(sheets.values(), ignore_index=True)
-    elif name.endswith(".csv"):
-        raw = pd.read_csv(source)
-        report["sheets"] = {"csv": len(raw)}
-    else:
-        raise ValueError("Unsupported file type; expected .xlsx or .csv.")
+    raw = pd.read_excel(source, sheet_name=sheet)
+    report["sheets"] = {sheet: len(raw)}
     return clean_data(raw, report)
 
-
-DEMO_SOURCE = "Demo data (300 simulated titles, seed 42)"
 
 SAMPLING_NOTE = (
     "**Sampling limitation:** the titles were selected by the project team, not drawn at random from Netflix's "
@@ -173,37 +147,35 @@ SAMPLING_NOTE = (
 )
 
 
-def demo_report(n: int = 300) -> dict:
-    return {"simulated": True, "sheets": {"simulated": n}, "rows_in": n, "blank_titles": 0,
-            "template_rows": 0, "duplicates": 0, "unreadable": {}, "rows_out": n}
-
-
 def resolve_data(data_dir: Path | None = None) -> tuple[pd.DataFrame, str, dict]:
-    """Load data/netflix_content_strategy_data.xlsx, else data/netflix_clean.csv, else demo data.
+    """Load data/STA TP.xlsx (sheet Sayfa1). Returns (dataframe, source label, cleaning report).
 
-    Returns (dataframe, source label, data-quality report)."""
-    data_dir = data_dir or DATA_DIR
-    for fname in DEFAULT_FILES:
-        path = data_dir / fname
-        if path.exists():
-            report = {"simulated": False}
-            return load_data(path, report=report), f"Repository file: data/{fname}", report
-    return make_fallback_data(), DEMO_SOURCE, demo_report()
+    There is no synthetic fallback: a missing file raises FileNotFoundError."""
+    path = (data_dir or DATA_DIR) / DATA_FILE
+    if not path.exists():
+        raise FileNotFoundError(
+            f"Dataset not found: expected 'data/{DATA_FILE}' (sheet '{DATA_SHEET}') at {path}. "
+            f"Copy the team workbook into the data/ folder and restart the app.")
+    report = {}
+    return load_data(path, report), f"data/{DATA_FILE} (sheet {DATA_SHEET})", report
 
 
 def cleaning_log(source: str, report: dict) -> str:
     """Fixed-width text summary of the cleaning steps for the Overview panel."""
     sheets = ", ".join(f"{k}: {v}" for k, v in report.get("sheets", {}).items())
-    unread = report.get("unreadable", {})
+    unread = {k: v for k, v in report.get("unreadable", {}).items() if v}
+    renamed = ", ".join(f'"{k}" -> {v}' for k, v in report.get("renamed", {}).items()) or "none"
     lines = [
-        f"{'Source':<26}{source}",
-        f"{'Rows read':<26}{report.get('rows_in', 0):>6}   ({sheets})",
-        f"{'Blank titles removed':<26}{report.get('blank_titles', 0):>6}",
-        f"{'Template rows removed':<26}{report.get('template_rows', 0):>6}   (Title = \"{TEMPLATE_TITLE}\")",
-        f"{'Duplicate titles removed':<26}{report.get('duplicates', 0):>6}",
-        f"{'Unreadable numeric values':<26}{sum(unread.values()):>6}"
+        f"{'Source':<28}{source}",
+        f"{'Rows read':<28}{report.get('rows_in', 0):>6}   ({sheets})",
+        f"{'Columns renamed':<28}{'':>6}   {renamed}",
+        f"{'Text cells trimmed':<28}{report.get('stripped', 0):>6}   (Title, Format, Target_Age_Tier, Origin)",
+        f"{'Blank titles removed':<28}{report.get('blank_titles', 0):>6}",
+        f"{'Duplicate titles removed':<28}{report.get('duplicates', 0):>6}",
+        f"{'Unreadable numeric values':<28}{sum(unread.values()):>6}"
         + (f"   ({', '.join(f'{k}: {v}' for k, v in unread.items())})" if unread else ""),
-        f"{'Rows analysed (n)':<26}{report.get('rows_out', 0):>6}",
+        f"{'Release_Era derived':<28}{'':>6}   Release_Year < 2018 -> Legacy_Pre_2018, else Modern_2018_Plus",
+        f"{'Rows analysed (n)':<28}{report.get('rows_out', 0):>6}",
     ]
     return "\n".join(lines)
 
@@ -295,6 +267,108 @@ def interpret_moments(m: dict, var: str) -> str:
     return f"The {LABELS.get(var, var)} distribution is {shape} with {tails}; {clt}{extra}"
 
 
+VARIABLE_NOTES = {
+    "IMDb_Score": "IMDb_Score is the **quality** KPI on a bounded 1–10 scale. Bounded scales rarely have extreme "
+                  "outliers, so the mean is a fair summary and mean-based tests work well.",
+    "IMDb_Votes": "IMDb_Votes is **raw popularity**. A few viral or blockbuster titles collect hundreds of thousands "
+                  "of votes while most collect a few thousand, so the mean is pulled far above the typical title. "
+                  "Use the median, **Log_Votes** or **Votes_Per_Year** for comparisons.",
+    "Log_Votes": "Log_Votes = log10(IMDb_Votes): 3 ≈ 1,000 votes, 4 ≈ 10,000, 5 ≈ 100,000. The log turns a 10x gap "
+                 "into a 1-point gap, so it **compresses extreme viral outliers** and gives a near-symmetric shape "
+                 "where the mean again describes the typical title. That makes t-tests and ANOVA on popularity "
+                 "far more reliable.",
+    "Votes_Per_Year": "Votes_Per_Year divides votes by years since release, an **age-adjusted demand** measure: a "
+                      "2008 title has had many more years to collect votes than a 2024 title. It is still "
+                      "right-skewed because viral hits stay viral, so medians are the safer summary.",
+    "Duration": "Duration is the full runtime for movies but the **per-episode length** for TV shows, so the "
+                "distribution mixes two populations (often two humps). Compare formats separately.",
+    "Release_Year": "Release_Year mainly defines **Release_Era** (pre-2018 vs. 2018+). A left skew means the "
+                    "sample leans toward recent titles.",
+    "Format": "Format is the **Movie vs. TV Show** mix of the sampled catalog.",
+    "Target_Age_Tier": "Target_Age_Tier is the **audience rating tier** used for demographic targeting.",
+    "Origin": "Origin is the **licensing geography**: US vs. International productions.",
+    "Release_Era": "Release_Era (derived from Release_Year) splits **library titles (pre-2018)** from **recent "
+                   "releases (2018+)**.",
+}
+
+
+def _shape_word(sk: float) -> str:
+    if abs(sk) < 0.5:
+        return "roughly symmetric"
+    return ("strongly " if abs(sk) >= 1 else "moderately ") + ("right-skewed" if sk > 0 else "left-skewed")
+
+
+def variable_takeaways(df: pd.DataFrame, var: str) -> str:
+    """'Key Takeaways & What This Means' bullets for the Variable Types tab."""
+    bullets = [VARIABLE_NOTES.get(var, "")]
+    if variable_type(var) == "Numeric":
+        m = moments(df[var])
+        s = pd.to_numeric(df[var], errors="coerce").dropna()
+        q1, q3 = s.quantile([0.25, 0.75])
+        hi_out = s > q3 + 1.5 * (q3 - q1)
+        lo_out = s < q1 - 1.5 * (q3 - q1)
+        gap = (m["mean"] - m["median"]) / abs(m["median"]) if m["median"] else float("nan")
+        bullets.append(f"The distribution is **{_shape_word(m['skew'])}**: the mean ({m['mean']:,.2f}) is "
+                       f"{abs(gap):.0%} {'above' if gap >= 0 else 'below'} the median ({m['median']:,.2f}). "
+                       + ("The median is the better 'typical title' figure here." if abs(m['skew']) >= 1 else
+                          "Mean and median tell a similar story, so the mean is a fair summary."))
+        if hi_out.sum() or lo_out.sum():
+            line = (f"**{int(hi_out.sum() + lo_out.sum())} outlier titles** fall outside the 1.5×IQR fences "
+                    f"({int(hi_out.sum())} high, {int(lo_out.sum())} low).")
+            if "Title" in df.columns and hi_out.sum():
+                top = df.loc[s[hi_out].sort_values(ascending=False).index[:3], "Title"].astype(str)
+                line += " Largest: " + ", ".join(top) + "."
+            bullets.append(line)
+        else:
+            bullets.append("No titles fall outside the 1.5×IQR fences, so no single title dominates the average.")
+    else:
+        tab = describe_categorical(df[var], var)
+        big, small = tab["Count"].idxmax(), tab["Count"].idxmin()
+        bullets.append(f"**{big}** is the largest group ({tab.loc[big, 'Percent']:.1f}%) and **{small}** the "
+                       f"smallest ({int(tab.loc[small, 'Count'])} titles, {tab.loc[small, 'Percent']:.1f}%).")
+        bullets.append(f"Group sizes matter for the tests: estimates for {small} rest on the fewest titles, so its "
+                       "confidence intervals are the widest" +
+                       (" (fewer than 30 titles, so read it with care)." if tab["Count"].min() < 30 else "."))
+    return "\n".join(f"- {b}" for b in bullets if b)
+
+
+def moments_takeaways(df: pd.DataFrame, var: str, m: dict) -> str:
+    """'Key Takeaways & What This Means' bullets for the Moments & Distribution tab."""
+    sk, ku = m["skew"], m["kurt"]
+    if abs(sk) < 0.5:
+        skew_txt = (f"**Skewness {sk:.2f}:** tails are balanced, so typical and average titles look alike.")
+    elif sk > 0:
+        skew_txt = (f"**Skewness {sk:.2f}:** a long upper tail. A small number of titles sit far above the rest "
+                    f"and drag the mean up, so the 'average title' overstates what a typical title achieves.")
+    else:
+        skew_txt = (f"**Skewness {sk:.2f}:** a long lower tail. A few weak titles pull the mean below the median.")
+    if ku > 1:
+        kurt_txt = (f"**Excess kurtosis {ku:.2f}:** extreme values are far more common than under a normal curve, "
+                    "so a handful of titles can swing the mean and variance. Check results without them, or use "
+                    "medians and a log scale.")
+    elif ku < -1:
+        kurt_txt = (f"**Excess kurtosis {ku:.2f}:** a flat distribution with few extremes; values are spread evenly "
+                    "rather than clustered around one typical value.")
+    else:
+        kurt_txt = f"**Excess kurtosis {ku:.2f}:** tail weight is close to normal, so outliers are not a concern."
+    bullets = [skew_txt, kurt_txt, VARIABLE_NOTES.get(var, "")]
+
+    votes = [c for c in ("IMDb_Votes", "Log_Votes", "Votes_Per_Year") if c in df.columns]
+    if var in votes and len(votes) > 1:
+        sks = {c: float(stats.skew(pd.to_numeric(df[c], errors="coerce").dropna())) for c in votes}
+        line = "**Popularity measures compared (skewness):** " + ", ".join(f"{c} {v:.2f}" for c, v in sks.items())
+        if "IMDb_Votes" in sks and "Log_Votes" in sks:
+            line += (f". Taking logs cuts skewness from {sks['IMDb_Votes']:.2f} to {sks['Log_Votes']:.2f}, which is "
+                     "why Log_Votes is the better variable for comparing popularity across groups.")
+        bullets.append(line)
+    bullets.append("**For testing:** " + (
+        "the shape is close enough to normal that t-tests and ANOVA on the mean are straightforward."
+        if abs(sk) < 1 and ku <= 3 else
+        "with n ≥ 30 per group the CLT still supports mean-based tests, but the result will reflect the outliers; "
+        "a log-scale version (Log_Votes) or a median-based comparison is the robust alternative."))
+    return "\n".join(f"- {b}" for b in bullets if b)
+
+
 # ---------------------------------------------------------------------- tests
 
 P_FLOOR = 2.2e-16  # R's display floor for p-values
@@ -356,7 +430,8 @@ def welch_t_test(df: pd.DataFrame, group: str, value: str) -> dict:
     res = stats.ttest_ind(a, b, equal_var=False)
     ci = res.confidence_interval(1 - ALPHA)
     r = {"levels": levels, "means": (a.mean(), b.mean()), "t": float(res.statistic), "df": float(res.df),
-         "p": float(res.pvalue), "ci": (float(ci.low), float(ci.high)), "group": group, "value": value}
+         "p": float(res.pvalue), "ci": (float(ci.low), float(ci.high)), "group": group, "value": value,
+         "d": cohens_d(a, b)}
     r["decision"] = _decision(r["p"])
     r["text"] = (
         "        Welch Two-Sample t-Test\n\n"
@@ -367,29 +442,189 @@ def welch_t_test(df: pd.DataFrame, group: str, value: str) -> dict:
         f"95 percent confidence interval for the difference in means:\n"
         f"  {r['ci'][0]:.4f}  {r['ci'][1]:.4f}\n"
         f"sample estimates:\n{_group_rows(levels, data)}\n\n"
+        f"Effect size: Cohen's d = {r['d']:.4f}\n"
         f"Decision (alpha = {ALPHA}): {r['decision']}"
     )
     return r
 
 
-def interpret_t_test(r: dict) -> str:
+def cohens_d(a: np.ndarray, b: np.ndarray) -> float:
+    """Standardised mean difference with pooled SD."""
+    na, nb = a.size, b.size
+    pooled = np.sqrt(((na - 1) * a.var(ddof=1) + (nb - 1) * b.var(ddof=1)) / (na + nb - 2))
+    return float((a.mean() - b.mean()) / pooled) if pooled > 0 else float("nan")
+
+
+def _magnitude_d(d: float) -> str:
+    d = abs(d)
+    return "negligible" if d < 0.2 else "small" if d < 0.5 else "medium" if d < 0.8 else "large"
+
+
+def _fmt_val(x: float, value: str) -> str:
+    return f"{x:,.0f}" if value in ("IMDb_Votes", "Votes_Per_Year") else f"{x:,.2f}"
+
+
+def interpret_t_test(r: dict, df: pd.DataFrame | None = None) -> dict:
+    """'What This Data Means' + 'Actionable Business Proposition' for a Welch t-test result."""
     g1, g2 = r["levels"]
     m1, m2 = r["means"]
-    var = LABELS.get(r["value"], r["value"])
+    value, group = r["value"], r["group"]
+    var = LABELS.get(value, value)
     hi, lo = (g1, g2) if m1 > m2 else (g2, g1)
+    gap = abs(m1 - m2)
+    mag = _magnitude_d(r["d"])
+    ci = f"[{_fmt_val(r['ci'][0], value)}, {_fmt_val(r['ci'][1], value)}]"
+    scale = f" On IMDb's 10-point scale that is {gap:.2f} points." if value == "IMDb_Score" else ""
     if r["p"] < ALPHA:
-        return (f"**{r['decision']}** ({_p_vs_alpha(r['p'])}). The mean {var} differs significantly "
-                f"between {g1} ({m1:,.2f}) and {g2} ({m2:,.2f}); the 95% CI for the difference "
-                f"[{r['ci'][0]:,.2f}, {r['ci'][1]:,.2f}] excludes 0.\n\n"
-                f"**Netflix content-budget takeaway:** {hi} titles deliver a measurably higher {var}. "
-                f"If {var} is a priority KPI, tilt acquisition and production budget toward {hi} content, "
-                f"while reviewing what drives the gap for {lo} titles before cutting their spend.")
-    return (f"**{r['decision']}** ({_p_vs_alpha(r['p'])}). There is no statistically significant "
-            f"difference in mean {var} between {g1} ({m1:,.2f}) and {g2} ({m2:,.2f}); the 95% CI "
-            f"[{r['ci'][0]:,.2f}, {r['ci'][1]:,.2f}] contains 0.\n\n"
-            f"**Netflix content-budget takeaway:** {r['group']} alone does not justify shifting budget on the "
-            f"basis of {var}. Allocate between {g1} and {g2} using other criteria (cost per title, "
-            f"subscriber reach, catalog gaps).")
+        means = (f"**{r['decision']}** ({_p_vs_alpha(r['p'])}). The average {var} is **{_fmt_val(m1, value)}** "
+                 f"for {g1} titles versus **{_fmt_val(m2, value)}** for {g2} titles: {hi} is higher by "
+                 f"{_fmt_val(gap, value)}. The 95% CI for the difference {ci} excludes 0, so the gap is unlikely "
+                 f"to be sampling noise.{scale} Practical magnitude: Cohen's d = {r['d']:.2f} (**{mag}** effect).")
+    else:
+        means = (f"**{r['decision']}** ({_p_vs_alpha(r['p'])}). The average {var} is {_fmt_val(m1, value)} "
+                 f"for {g1} titles and {_fmt_val(m2, value)} for {g2} titles. A gap of {_fmt_val(gap, value)} "
+                 f"is within what random sampling alone would produce: the 95% CI {ci} contains 0.{scale} "
+                 f"Practical magnitude: Cohen's d = {r['d']:.2f} ({mag} effect).")
+    means += _skew_note(value)
+    prop = _two_group_proposition(r["p"] < ALPHA, value, group, hi, lo, mag, df)
+    return {"means": means, "proposition": prop}
+
+
+def _skew_note(value: str) -> str:
+    if value in ("IMDb_Votes", "Votes_Per_Year"):
+        return (f"\n\n*Note:* {value} is strongly right-skewed, so group means are pulled up by a few viral titles. "
+                "Re-run the test on **Log_Votes** for a result that reflects the typical title.")
+    return ""
+
+
+# ------------------------------------------------- business propositions (shared)
+
+QUALITY_COL, DEMAND_COL = "IMDb_Score", "Votes_Per_Year"
+DEMAND_COLS = ("IMDb_Votes", "Log_Votes", "Votes_Per_Year")
+PROFILE_COLS = {"quality": "Mean IMDb_Score", "demand": "Median Votes_Per_Year"}
+
+GROUP_LEVER = {
+    "Origin": "licensing and production budget between US and International titles",
+    "Format": "capital between Movies and TV Shows",
+    "Release_Era": "spend between library titles (pre-2018) and recent releases (2018+)",
+    "Target_Age_Tier": "demographic targeting budget across the Family, Teen and Mature tiers",
+}
+
+
+def quality_demand_profile(df: pd.DataFrame, group: str) -> pd.DataFrame:
+    """Per group level: n, mean IMDb_Score (quality) and median Votes_Per_Year (age-adjusted demand)."""
+    sub = df.dropna(subset=[group])
+    keys = sub[group].astype(str)
+    g = sub.groupby(keys)
+    out = pd.DataFrame({"n": g.size()})
+    if QUALITY_COL in sub.columns:
+        out[PROFILE_COLS["quality"]] = g[QUALITY_COL].mean()
+    if DEMAND_COL in sub.columns:
+        out[PROFILE_COLS["demand"]] = g[DEMAND_COL].median()
+    return out.reindex(ordered_levels(keys, group))
+
+
+def _other_dimension(value: str) -> tuple[str, str] | None:
+    """(profile column, plain label) for the KPI the tested variable does NOT measure."""
+    if value == QUALITY_COL:
+        return PROFILE_COLS["demand"], "age-adjusted demand (median votes per year)"
+    if value in DEMAND_COLS:
+        return PROFILE_COLS["quality"], "quality (mean IMDb score)"
+    return None
+
+
+def _fmt_profile(col: str, x: float) -> str:
+    return f"{x:,.2f}" if col == PROFILE_COLS["quality"] else f"{x:,.0f} votes/yr"
+
+
+def _objective(value: str) -> str:
+    return "quality, critical reputation and retention" if value == QUALITY_COL else "reach and audience volume"
+
+
+def _two_group_proposition(significant: bool, value: str, group: str, hi: str, lo: str, mag: str,
+                           df: pd.DataFrame | None) -> str:
+    var = LABELS.get(value, value)
+    lever = GROUP_LEVER.get(group, f"budget across {group} groups")
+    if value == "Duration":
+        if significant:
+            return (f"**Plan production cost and scheduling around the length gap, not quality.** {hi} titles run "
+                    f"longer on average, which raises per-title production cost and the viewing-time commitment. "
+                    f"Duration is a format/cost characteristic rather than a success metric, so it should not move "
+                    f"{lever} by itself; test IMDb_Score or Votes_Per_Year before reallocating.")
+        return ("**No length-based adjustment needed.** Titles are similar in length across these groups, so "
+                "production budgets per title and scheduling slots can be planned the same way for both.")
+
+    other = _other_dimension(value)
+    profile = quality_demand_profile(df, group) if df is not None and group in df.columns else None
+    cross, agrees = "", None
+    if other and profile is not None and other[0] in profile.columns and {hi, lo} <= set(profile.index):
+        col, label = other
+        x_hi, x_lo = profile.loc[hi, col], profile.loc[lo, col]
+        agrees = bool(x_hi >= x_lo)
+        cross = f"on {label}, {hi} scores {_fmt_profile(col, x_hi)} vs. {_fmt_profile(col, x_lo)} for {lo}"
+
+    if significant:
+        if agrees is None:
+            rec = (f"**Shift incremental {lever} toward {hi}.** {hi} titles deliver a higher {var}; review what "
+                   f"drives the gap for {lo} before cutting its spend.")
+        elif agrees:
+            rec = (f"**Shift incremental {lever} toward {hi}.** It also leads {cross}, so {hi} wins on both "
+                   f"quality and demand, "
+                   f"a double win that justifies tilting new acquisitions and commissions toward {hi}, while "
+                   f"keeping {lo} at a maintenance level.")
+        else:
+            rec = (f"**Run a split strategy, not a wholesale shift.** {hi} leads on {var}, but {cross}, so "
+                   f"{lo} wins on the other KPI. Fund {hi} for {_objective(value)}, keep {lo} for what it does better, "
+                   f"and tie each budget line to the KPI it actually wins.")
+        if mag in ("negligible", "small"):
+            rec += (f" The effect is {mag}, so move budget at the margin (for example the next licensing cycle) "
+                    "rather than restructuring the slate.")
+        return rec
+    rec = (f"**Do not reallocate {lever} on the basis of {var}.** {group} does not change the expected {var}, so "
+           f"decide between {hi} and {lo} on cost per title, licensing terms and catalog gaps.")
+    if cross:
+        leader = hi if agrees else lo
+        rec += (f" Descriptively, {cross}: {leader} leads there, so if that KPI is the goal, test "
+                f"{'Votes_Per_Year / Log_Votes' if value == QUALITY_COL else 'IMDb_Score'} directly before acting.")
+    return rec
+
+
+def t_test_hypotheses(group: str, value: str, levels: list[str], subset: str = "All titles") -> dict:
+    a, b = (levels + ["Group 1", "Group 2"])[:2] if len(levels) < 2 else levels[:2]
+    var = LABELS.get(value, value)
+    return {"h0_tex": rf"H_0:\ \mu_{{{_tex(a)}}} = \mu_{{{_tex(b)}}}",
+            "ha_tex": rf"H_a:\ \mu_{{{_tex(a)}}} \neq \mu_{{{_tex(b)}}}",
+            "h0": f"The mean {var} is the same for {a} and {b} titles.",
+            "ha": f"The mean {var} differs between {a} and {b} titles (two-sided).",
+            "note": f"μ = population mean of {value} · Welch two-sample t-test · α = {ALPHA} · {subset}"}
+
+
+def anova_hypotheses(group: str, value: str, levels: list[str], subset: str = "All titles") -> dict:
+    var = LABELS.get(value, value)
+    eq = " = ".join(rf"\mu_{{{_tex(lv)}}}" for lv in levels)
+    return {"h0_tex": rf"H_0:\ {eq}",
+            "ha_tex": r"H_a:\ \text{at least one } \mu_j \text{ differs}",
+            "h0": f"The mean {var} is the same in every {group} level ({', '.join(levels)}).",
+            "ha": f"At least one {group} level has a different mean {var}.",
+            "note": f"μ = population mean of {value} · one-way ANOVA F-test · α = {ALPHA} · {subset}"}
+
+
+def chi_square_hypotheses(row: str, col: str) -> dict:
+    return {"h0_tex": rf"H_0:\ \text{{{_tex_esc(row)}}} \perp \text{{{_tex_esc(col)}}}"
+                      r"\quad (p_{ij} = p_{i\cdot}\, p_{\cdot j})",
+            "ha_tex": rf"H_a:\ \text{{{_tex_esc(row)}}} \not\perp \text{{{_tex_esc(col)}}}"
+                      r"\quad (p_{ij} \neq p_{i\cdot}\, p_{\cdot j} \text{ for some cell})",
+            "h0": f"{row} and {col} are independent: the {col} mix is the same in every {row} category.",
+            "ha": f"{row} and {col} are associated: the {col} mix differs across {row} categories.",
+            "note": f"Pearson chi-square test of independence · α = {ALPHA} · valid when all E_ij ≥ 5"}
+
+
+def _tex_esc(s: str) -> str:
+    return str(s).replace("_", r"\_")
+
+
+def _tex(level: str) -> str:
+    return rf"\text{{{_tex_esc(level)}}}"
 
 
 def one_way_anova(df: pd.DataFrame, group: str, value: str) -> dict:
@@ -406,7 +641,7 @@ def one_way_anova(df: pd.DataFrame, group: str, value: str) -> dict:
     summary = pd.DataFrame({"n": [d.size for d in data], "Mean": [d.mean() for d in data],
                             "SD": [d.std(ddof=1) for d in data]}, index=levels)
     r = {"levels": levels, "F": float(res.statistic), "p": float(res.pvalue), "ssb": ssb, "ssw": ssw,
-         "msb": msb, "msw": msw, "summary": summary,
+         "msb": msb, "msw": msw, "summary": summary, "eta2": ssb / (ssb + ssw) if ssb + ssw else 0.0,
          "group": group, "value": value}
     r["decision"] = _decision(r["p"])
     w = max(12, len(group) + 2)
@@ -422,53 +657,96 @@ def one_way_anova(df: pd.DataFrame, group: str, value: str) -> dict:
         "Ha: at least one group mean differs\n\n"
         f"{table}\n\n"
         f"Group summary:\n{_group_rows(levels, data, ('Mean', 'SD'))}\n\n"
+        f"Effect size: eta-squared = {r['eta2']:.4f}\n"
         f"Decision (alpha = {ALPHA}): {r['decision']}"
     )
     return r
 
 
-def interpret_anova(r: dict, tukey: dict | None = None) -> str:
-    var = LABELS.get(r["value"], r["value"])
+def _magnitude_eta(e: float) -> str:
+    return "negligible" if e < 0.01 else "small" if e < 0.06 else "medium" if e < 0.14 else "large"
+
+
+def interpret_anova(r: dict, tukey: dict | None = None, df: pd.DataFrame | None = None) -> dict:
+    """'What This Data Means' + 'Actionable Business Proposition' for a one-way ANOVA (with Tukey if run)."""
+    value, group = r["value"], r["group"]
+    var = LABELS.get(value, value)
     s = r["summary"].sort_values("Mean", ascending=False)
     top, bottom = s.index[0], s.index[-1]
     k = len(r["levels"])
     m = k * (k - 1) // 2
     inflation = 1 - (1 - ALPHA) ** m
+    mag = _magnitude_eta(r["eta2"])
+    group_means = ", ".join(f"{lv} {_fmt_val(r['summary'].loc[lv, 'Mean'], value)} "
+                            f"(n = {int(r['summary'].loc[lv, 'n'])})" for lv in r["levels"])
+    size = (f"Practical magnitude: η² = {r['eta2']:.3f}, i.e. {group} explains {r['eta2']:.1%} of the "
+            f"variation in {var} (**{mag}** effect).")
     why = (f"\n\n**Why ANOVA instead of multiple t-tests?** Comparing {k} groups pairwise needs {m} t-tests; "
            f"at α = {ALPHA} each, the family-wise chance of at least one false positive (Type I error) "
            f"inflates to 1 − (1 − {ALPHA})^{m} ≈ {inflation:.1%}. A single F-test keeps the overall "
            f"Type I error rate at {ALPHA:.0%}.")
-    if r["p"] < ALPHA:
-        head = (f"**{r['decision']}** (F = {r['F']:.3f}, {_p_vs_alpha(r['p'])}). Mean {var} is not the "
-                f"same across all {r['group']} levels; {top} is highest ({s.loc[top, 'Mean']:,.2f}) and "
-                f"{bottom} lowest ({s.loc[bottom, 'Mean']:,.2f}).")
-        if tukey is None:
-            return (head + why + "\n\n**Netflix demographic investment recommendation:** prioritise "
-                    f"{top}-targeted content when {var} is the goal, after post-hoc comparisons (Tukey HSD) "
-                    "confirm which specific pairs differ.")
+
+    other = _other_dimension(value)
+    profile = quality_demand_profile(df, group) if df is not None and group in df.columns else None
+    cross, other_leader = "", None
+    if other and profile is not None and other[0] in profile.columns and profile[other[0]].notna().any():
+        col, label = other
+        other_leader = str(profile[col].idxmax())
+        cross = (f"On {label} the tiers rank " + ", ".join(
+            f"{lv} {_fmt_profile(col, x)}" for lv, x in profile[col].sort_values(ascending=False).items()) + ". ")
+
+    if r["p"] >= ALPHA:
+        means = (f"**{r['decision']}** (F = {r['F']:.3f}, {_p_vs_alpha(r['p'])}). Group means: {group_means}. "
+                 f"These differences are within what random sampling would produce. {size}{why}{_skew_note(value)}")
+        if value == "Duration":
+            prop = ("**No length-based adjustment needed across tiers.** Titles are similar in length for every "
+                    "audience, so per-title production budgets need not vary by tier.")
+        else:
+            prop = (f"**Do not re-weight {GROUP_LEVER.get(group, group)} on the basis of {var}.** Audience tier does "
+                    f"not change the expected {var}, so balance the tiers on subscriber growth, retention and "
+                    "licensing cost.")
+            if cross:
+                prop += (f" Descriptively: {cross}If that KPI is the goal, run this ANOVA on "
+                         f"{'Votes_Per_Year / Log_Votes' if value == QUALITY_COL else 'IMDb_Score'} before acting.")
+        return {"means": means, "proposition": prop}
+
+    means = (f"**{r['decision']}** (F = {r['F']:.3f}, {_p_vs_alpha(r['p'])}). Mean {var} is not the same across "
+             f"all {group} levels: {group_means}. {top} is highest and {bottom} lowest. {size}")
+    best = [top]
+    if tukey is not None:
         t = tukey["table"]
         sig, nonsig = t[t["Significant"]], t[~t["Significant"]]
-        post = ("\n\n**Tukey HSD post-hoc:** significant pairs: "
-                + (", ".join(f"{c} ({d:+,.2f})" for c, d in zip(sig["Comparison"], sig["diff"])) or "none")
-                + "; not significant: " + (", ".join(nonsig["Comparison"]) or "none") + ".")
+        means += ("\n\n**Tukey HSD post-hoc:** significant pairs: "
+                  + (", ".join(f"{c} ({d:+,.2f})" for c, d in zip(sig["Comparison"], sig["diff"])) or "none")
+                  + "; not significant: " + (", ".join(nonsig["Comparison"]) or "none") + ".")
         top_pairs = t[(t["a"] == top) | (t["b"] == top)]
         tied = top_pairs[~top_pairs["Significant"]]
-        ties = sorted({lv for lv in list(tied["a"]) + list(tied["b"]) if lv != top})
-        if not ties:
-            rec = (f"{top} titles score significantly higher on {var} than every other tier, so prioritise "
-                   f"{top}-targeted content when {var} is the goal.")
+        best += sorted({lv for lv in list(tied["a"]) + list(tied["b"]) if lv != top})
+    means += why + _skew_note(value)
+
+    if value == "Duration":
+        prop = (f"**Budget production cost by tier, not quality.** {top} titles run longest on average, which raises "
+                "per-title cost and the viewer's time commitment. Duration is a cost/format characteristic, so use "
+                "it for scheduling and budgeting rather than to pick which audience to target.")
+        return {"means": means, "proposition": prop}
+    if len(best) == 1:
+        prop = (f"**Prioritise {top}-targeted content when {var} is the goal.** {top} titles beat every other tier "
+                f"significantly on {var}.")
+    else:
+        prop = (f"**Treat {' and '.join(best)} as equally strong on {var}.** {top} has the highest mean but is not "
+                f"significantly different from {', '.join(best[1:])}, so choose between them on cost and reach.")
+    if bottom not in best:
+        prop += f" Review the {bottom} budget, which trails {top} significantly."
+    if cross:
+        if other_leader in best:
+            prop += (f" {cross}{other_leader} also leads on that KPI, making it the strongest all-round tier for "
+                     "marketing and commissioning spend.")
         else:
-            rec = (f"{top} has the highest mean, but it is not significantly different from {', '.join(ties)}, "
-                   f"so treat {' and '.join([top] + ties)} as equally strong on {var} and choose between them "
-                   "on cost and audience reach.")
-        if bottom not in ties:
-            rec += f" Review the {bottom} budget, which trails {top} significantly."
-        return head + post + why + f"\n\n**Netflix demographic investment recommendation:** {rec}"
-    return (f"**{r['decision']}** (F = {r['F']:.3f}, {_p_vs_alpha(r['p'])}). There is no significant "
-            f"difference in mean {var} across {', '.join(r['levels'])}.{why}\n\n"
-            f"**Netflix demographic investment recommendation:** audience tier does not drive {var}, so "
-            f"demographic budget can be balanced on strategic grounds (subscriber growth, retention, "
-            f"licensing cost) rather than expected {var}.")
+            prop += (f" {cross}{other_leader} leads on that KPI instead, so allocate by objective: "
+                     f"{' / '.join(best)} for {_objective(value)}, {other_leader} for the other KPI.")
+    if mag in ("negligible", "small"):
+        prop += f" Because the effect is {mag}, adjust the tier mix gradually rather than restructuring the slate."
+    return {"means": means, "proposition": prop}
 
 
 def chi_square(df: pd.DataFrame, row: str, col: str) -> dict:
@@ -503,31 +781,72 @@ def chi_square(df: pd.DataFrame, row: str, col: str) -> dict:
     return r
 
 
-def interpret_chi_square(r: dict) -> str:
+def interpret_chi_square(r: dict, df: pd.DataFrame | None = None) -> dict:
+    """'What This Data Means' + 'Actionable Business Proposition' for a chi-square test of independence."""
     row, col = r["row"], r["col"]
+    prop_tab = r["row_prop"]
+    obs = r["observed"]
     caveat = ("" if r["valid"] else
               f"\n\n⚠️ At least one expected count is below 5 (min = {r['min_expected']:.2f}), so the "
               "chi-square approximation may be unreliable; consider merging sparse categories or "
               "Fisher's exact test.")
-    if r["p"] < ALPHA:
-        prop = r["row_prop"]
-        resid = (r["observed"] - r["expected"]) / np.sqrt(r["expected"])
-        i, j = np.unravel_index(np.nanargmax(resid.to_numpy()), resid.shape)
-        ri, cj = resid.index[i], resid.columns[j]
-        strength = ("weak" if r["cramers_v"] < 0.3 else "moderate" if r["cramers_v"] < 0.5 else "strong")
-        return (f"**{r['decision']}** (X² = {r['chi2']:.3f}, df = {r['df']}, {_p_vs_alpha(r['p'])}). "
-                f"{row} and {col} are associated ({strength} association, Cramér's V = {r['cramers_v']:.3f}). "
-                f"The largest over-representation is {ri} × {cj}: {prop.loc[ri, cj]:.1%} of {ri} titles are "
-                f"{cj}, more than expected under independence.\n\n"
-                f"**Netflix portfolio balance:** the {col} mix is not the same across {row} categories. "
-                f"Portfolio planning should treat these dimensions jointly — e.g. if gaps in {cj} content "
-                f"exist for other {row} groups, commission deliberately to rebalance the catalog."
-                f"{caveat}")
-    return (f"**{r['decision']}** (X² = {r['chi2']:.3f}, df = {r['df']}, {_p_vs_alpha(r['p'])}). "
-            f"There is no evidence of an association between {row} and {col}; the {col} mix is "
-            f"similar across all {row} categories.\n\n"
-            f"**Netflix portfolio balance:** the catalog is already balanced on these two dimensions, so "
-            f"{row} and {col} decisions can be planned independently.{caveat}")
+    strength = ("negligible" if r["cramers_v"] < 0.1 else "weak" if r["cramers_v"] < 0.3
+                else "moderate" if r["cramers_v"] < 0.5 else "strong")
+    mix = "\n".join(f"- **{ri}** (n = {int(obs.loc[ri].sum())}): "
+                    + ", ".join(f"{cj} {prop_tab.loc[ri, cj]:.0%}" for cj in prop_tab.columns)
+                    for ri in prop_tab.index)
+    stat = f"X² = {r['chi2']:.3f}, df = {r['df']}, {_p_vs_alpha(r['p'])}"
+
+    if r["p"] >= ALPHA:
+        means = (f"**{r['decision']}** ({stat}). There is no evidence of an association between {row} and {col}: "
+                 f"the {col} mix is statistically the same across {row} categories (Cramér's V = "
+                 f"{r['cramers_v']:.3f}).\n\n{col} mix within each {row}:\n{mix}{caveat}")
+        prop = (f"**Plan {row} and {col} decisions independently.** The catalog is already balanced on these two "
+                f"dimensions, so a decision on {row} (e.g. what to license) does not lock in a particular {col} "
+                "profile. Keep the current mix and use quality and demand KPIs to decide where to add titles.")
+        return {"means": means, "proposition": prop}
+
+    resid = (obs - r["expected"]) / np.sqrt(r["expected"])
+    i, j = np.unravel_index(np.nanargmax(resid.to_numpy()), resid.shape)
+    u, v = np.unravel_index(np.nanargmin(resid.to_numpy()), resid.shape)
+    ri, cj, ru, cu = resid.index[i], resid.columns[j], resid.index[u], resid.columns[v]
+    means = (f"**{r['decision']}** ({stat}). {row} and {col} are associated ({strength} association, "
+             f"Cramér's V = {r['cramers_v']:.3f}). The {col} mix differs by {row}:\n{mix}\n\n"
+             f"Most over-represented: **{ri} × {cj}** ({int(obs.loc[ri, cj])} titles vs. "
+             f"{r['expected'].loc[ri, cj]:.1f} expected under independence). Most under-represented: "
+             f"**{ru} × {cu}** ({int(obs.loc[ru, cu])} vs. {r['expected'].loc[ru, cu]:.1f} expected).{caveat}")
+
+    prop = (f"**Plan {row} and {col} jointly.** The catalog leans toward {ri} × {cj} content and is thin on "
+            f"{ru} × {cu}.")
+    perf = _cell_performance(df, row, col, ru, cu)
+    if perf:
+        n_cell, q_cell, q_all, d_cell, d_all = perf
+        better = [name for name, c, a in (("quality", q_cell, q_all), ("demand", d_cell, d_all))
+                  if c is not None and a is not None and c > a]
+        detail = (f"Those {n_cell} {ru} × {cu} titles average IMDb {q_cell:.2f} (catalog {q_all:.2f}) and a median "
+                  f"{d_cell:,.0f} votes/yr (catalog {d_all:,.0f}).")
+        if better:
+            prop += (f" {detail} They outperform the catalog on {' and '.join(better)}, so this gap is a "
+                     f"**white-space opportunity**: commission or license more {ru} × {cu} titles.")
+        else:
+            prop += (f" {detail} They trail the catalog on both quality and demand, so the gap looks deliberate; "
+                     f"keep concentrating spend where {ri} × {cj} already performs.")
+        if n_cell < 10:
+            prop += f" (Based on only {n_cell} titles, so treat this as a lead to investigate, not a final call.)"
+    if strength in ("negligible", "weak"):
+        prop += " The association is weak, so rebalance at the margin rather than overhauling the portfolio."
+    return {"means": means, "proposition": prop}
+
+
+def _cell_performance(df, row, col, ri, cj):
+    """(n, mean score, catalog mean score, median votes/yr, catalog median votes/yr) for one table cell."""
+    if df is None or not {row, col, QUALITY_COL, DEMAND_COL} <= set(df.columns):
+        return None
+    cell = df[(df[row].astype(str) == ri) & (df[col].astype(str) == cj)]
+    if cell.empty:
+        return None
+    return (len(cell), cell[QUALITY_COL].mean(), df[QUALITY_COL].mean(),
+            cell[DEMAND_COL].median(), df[DEMAND_COL].median())
 
 
 # ------------------------------------------------------------------- post-hoc
@@ -676,8 +995,8 @@ def interpret_regression(r: dict) -> str:
 # ------------------------------------------------------------ research questions
 
 RESEARCH_QUESTIONS = [
-    {"id": "RQ1", "question": "Do Domestic_US and International titles differ in average IMDb score?",
-     "hypotheses": "H0: μ(Domestic_US) = μ(International)  vs.  Ha: they differ",
+    {"id": "RQ1", "question": "Do US and International titles differ in average IMDb score?",
+     "hypotheses": "H0: μ(US) = μ(International)  vs.  Ha: they differ",
      "test": "Welch two-sample t-test", "tab": "Two-Sample t-Test"},
     {"id": "RQ2", "question": "Does average IMDb score differ across the Family, Teen and Mature tiers?",
      "hypotheses": "H0: μ(Family) = μ(Teen) = μ(Mature)  vs.  Ha: at least one differs",

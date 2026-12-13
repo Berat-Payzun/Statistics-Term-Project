@@ -58,15 +58,18 @@ def tukey(data: pd.DataFrame, group: str, value: str) -> dict:
 # ------------------------------------------------------------------ sidebar / data
 try:
     df, source, report = get_data()
-except Exception as exc:  # noqa: BLE001 - show any load problem to the user, fall back to demo
-    st.sidebar.error(f"Could not read data file: {exc}")
-    df, source, report = sc.make_fallback_data(), sc.DEMO_SOURCE, sc.demo_report()
+except FileNotFoundError as exc:
+    st.error(f"**Dataset missing.** {exc}", icon="🚫")
+    st.stop()
+except Exception as exc:  # noqa: BLE001 - show any other load problem instead of a traceback
+    st.error(f"**Could not read data/{sc.DATA_FILE}:** {exc}", icon="🚫")
+    st.stop()
 
 missing = [c for c in sc.ANALYSIS_COLS if c not in df.columns]
 with st.sidebar:
     st.header("Data")
-    st.caption("Loaded from the repository's data/ folder (all workbook sheets concatenated). Cleaning "
-               "removes the template row, duplicate titles, and converts comma decimals in IMDb_Score.")
+    st.caption(f"Loaded from data/{sc.DATA_FILE} (sheet {sc.DATA_SHEET}). Cleaning trims whitespace, renames "
+               "'Votes_per_ Year' to Votes_Per_Year, drops duplicate titles and derives Release_Era.")
     st.success(f"{source}\n\nn = {len(df)} titles")
     if missing:
         st.warning("Missing expected columns: " + ", ".join(missing))
@@ -133,13 +136,45 @@ def interpretation(md: str, title: str = "Interpretation"):
         st.markdown(md)
 
 
+def hypotheses_box(slot, h: dict):
+    """Formal H0 / Ha for the current selections, rendered at the top of a test page."""
+    with slot, st.container(border=True):
+        st.markdown("#### Formal Hypotheses")
+        c0, ca = st.columns(2)
+        with c0:
+            st.markdown("**Null hypothesis (H₀)**")
+            st.latex(h["h0_tex"])
+            st.caption(h["h0"])
+        with ca:
+            st.markdown("**Alternative hypothesis (Hₐ)**")
+            st.latex(h["ha_tex"])
+            st.caption(h["ha"])
+        st.markdown(f"Significance level **α = {sc.ALPHA}** · {h['note']}")
+
+
+def proposition_box(out: dict):
+    """Bottom-of-page 'Business Proposition & What This Data Means' section."""
+    with st.container(border=True):
+        st.markdown("### Business Proposition & What This Data Means")
+        st.markdown("##### What This Data Means")
+        st.markdown(out["means"])
+        st.markdown("##### Actionable Business Proposition for Netflix")
+        st.markdown(out["proposition"])
+
+
+def takeaways_box(md: str):
+    with st.container(border=True):
+        st.markdown("#### Key Takeaways & What This Means")
+        st.markdown(md)
+
+
 # ----------------------------------------------------------------------- Overview
 with tabs[0]:
     st.title("Interactive Statistics Lab")
-    st.caption("Netflix content-strategy dataset · Business Statistics term project")
-    if report.get("simulated"):
-        st.warning("**Demo data:** no data file was found in `data/`, so every result below comes from "
-                   "300 simulated titles, not real Netflix data.", icon="⚠️")
+    st.caption(f"Netflix content-strategy dataset (data/{sc.DATA_FILE}) · Business Statistics term project")
+    st.markdown(f"#### Final sample size: **n = {len(df):,} titles** "
+                f"<span style='color:#57606A;font-size:0.9rem'>(after cleaning {report.get('rows_in', 0):,} rows "
+                f"read; {report.get('duplicates', 0)} duplicate titles removed)</span>", unsafe_allow_html=True)
     with st.container(border=True):
         st.markdown("#### Research Questions")
         st.caption("The business hypotheses this lab tests, with live results on the current data (α = 0.05). "
@@ -238,9 +273,10 @@ with tabs[1]:
                 "Numeric (quantitative) variables are measured on an interval/ratio scale, so arithmetic is "
                 "meaningful: the **mean** summarises the centre and the **variance / standard deviation** "
                 "measure spread, with the **median and IQR** as robust alternatives when data are skewed. "
-                "Categorical (qualitative) variables only label groups — averaging “Movie” and “TV_Show” is "
+                "Categorical (qualitative) variables only label groups — averaging “Movie” and “TV Show” is "
                 "meaningless — so we summarise them with **frequencies and proportions**."
             )
+        takeaways_box(sc.variable_takeaways(df, var))
 
 
 # --------------------------------------------------------- Moments & Distribution
@@ -273,10 +309,12 @@ with tabs[2]:
                       annotation_font_color=MEDIAN_COLOR)
         st.plotly_chart(style_fig(fig, 420), width="stretch")
         interpretation(sc.interpret_moments(m, mvar), "Automated Interpretation")
+        takeaways_box(sc.moments_takeaways(df, mvar, m))
 
 
 # ------------------------------------------------------------- Two-Sample t-Test
 with tabs[3]:
+    top = st.container()
     left, right = st.columns([1, 3])
     with left:
         with st.container(border=True):
@@ -285,18 +323,21 @@ with tabs[3]:
             tv = st.selectbox("Numeric Variable", available(sc.TEST_VALUE_COLS), key="tt_value")
             tsub = subset_picker("tt_subset", tg)
             st.caption("Welch's test does not assume equal variances. Two-sided, α = 0.05.")
+    tdf = sc.subset_by_format(df, tsub)
+    hypotheses_box(top, sc.t_test_hypotheses(tg, tv, sc.ordered_levels(tdf[tg], tg), tsub))
     with right:
-        tdf = sc.subset_by_format(df, tsub)
         if r := run_or_warn(sc.welch_t_test, tdf, tg, tv):
             if caveat := sc.duration_caveat(tv, tg, tsub):
                 st.warning(caveat, icon="⚠️")
             st.code(r["text"], language="text")
             group_boxplot(tdf, tg, tv, r["levels"], r["means"], tsub)
-            interpretation(sc.interpret_t_test(r))
+    if r:
+        proposition_box(sc.interpret_t_test(r, tdf))
 
 
 # ----------------------------------------------------------------- One-Way ANOVA
 with tabs[4]:
+    top = st.container()
     left, right = st.columns([1, 3])
     with left:
         with st.container(border=True):
@@ -305,8 +346,9 @@ with tabs[4]:
             av = st.selectbox("Numeric Variable", available(sc.TEST_VALUE_COLS), key="an_value")
             asub = subset_picker("an_subset", ag)
             st.caption("F-test via scipy.stats.f_oneway, α = 0.05.")
+    adf = sc.subset_by_format(df, asub)
+    hypotheses_box(top, sc.anova_hypotheses(ag, av, sc.ordered_levels(adf[ag], ag), asub))
     with right:
-        adf = sc.subset_by_format(df, asub)
         if r := run_or_warn(sc.one_way_anova, adf, ag, av):
             if caveat := sc.duration_caveat(av, ag, asub):
                 st.warning(caveat, icon="⚠️")
@@ -326,11 +368,13 @@ with tabs[4]:
                                              f"Difference in mean {av}"), width="stretch")
             else:
                 st.caption("Post-hoc comparisons not run: the F-test is not significant.")
-            interpretation(sc.interpret_anova(r, tk))
+    if r:
+        proposition_box(sc.interpret_anova(r, tk, adf))
 
 
 # --------------------------------------------------------------- Chi-Square Test
 with tabs[5]:
+    top = st.container()
     left, right = st.columns([1, 3])
     with left:
         with st.container(border=True):
@@ -338,6 +382,7 @@ with tabs[5]:
             cr = st.selectbox("Row Variable (Categorical)", available(sc.CHI_ROW_COLS), key="cs_row")
             cc = st.selectbox("Column Variable (Categorical)", available(sc.CHI_COL_COLS), key="cs_col")
             st.caption("Pearson chi-square without continuity correction, α = 0.05.")
+    hypotheses_box(top, sc.chi_square_hypotheses(cr, cc))
     with right:
         if r := run_or_warn(sc.chi_square, df, cr, cc):
             st.code(r["text"], language="text")
@@ -360,7 +405,8 @@ with tabs[5]:
                          title=f"Proportion of {cc} within each {cr}")
             fig.update_yaxes(tickformat=".0%", range=[0, 1])
             st.plotly_chart(style_fig(fig), width="stretch")
-            interpretation(sc.interpret_chi_square(r))
+    if r:
+        proposition_box(sc.interpret_chi_square(r, df))
 
 
 # ------------------------------------------------------------ Multiple Regression
