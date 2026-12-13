@@ -52,7 +52,7 @@ Built in `stats_core.py` (`t_test_assumptions`, `anova_assumptions`, `chi_square
 - **Equal variances** (Levene): always ✅ for the t-test (Welch's test does not require it). For ANOVA, ✅ if p ≥ 0.05, else ⚠️ plus **Welch's ANOVA** (`welch_anova`) as a robustness check, stating whether it agrees with the F-test.
 - **Outliers / group sizes** (ℹ️): 1.5×IQR outlier counts (t-test); smallest group and largest/smallest SD ratio (ANOVA).
 - **Chi-square:** expected counts E_ij ≥ 5 (✅ / ⚠️), independence, categorical data.
-- **Regression:** constant variance via Breusch-Pagan (✅ if p ≥ 0.05, else ⚠️), multicollinearity via VIF (✅ if all < 5, else ⚠️), linearity ℹ️ (all predictors are dummies).
+- **Regression:** constant variance via Breusch-Pagan (✅ if p ≥ 0.05, else ⚠️), multicollinearity via adjusted generalised VIF per predictor, GVIF^(1/(2·df)) (`generalized_vif`; ✅ if all < √5 ≈ 2.24, the equivalent of VIF < 5, else ⚠️; always 1.0 for a single predictor), linearity ℹ️ (all predictors are dummies).
 
 ## Visual & Layout Style (Match Reference Screenshots)
 - Clean light academic theme (`st.set_page_config(layout="wide")`), crisp bordered summary containers (`st.container(border=True)`), monospace statistical output blocks (`st.code(..., language="text")`) formatted cleanly like R statistical summaries, and high-clarity Plotly charts.

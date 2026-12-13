@@ -1002,8 +1002,8 @@ def regression_hypotheses(r: dict) -> dict:
     var = LABELS.get(r["outcome"], r["outcome"])
     return {"h0_tex": r"H_0:\ \beta_1 = \beta_2 = \dots = \beta_k = 0",
             "ha_tex": r"H_a:\ \text{at least one } \beta_j \neq 0",
-            "h0": f"None of the selected characteristics changes the expected {var}.",
-            "ha": f"At least one selected characteristic changes the expected {var}.",
+            "h0": f"None of the selected characteristics is associated with a different expected {var}.",
+            "ha": f"At least one selected characteristic is associated with a different expected {var}.",
             "note": f"β = effect of each dummy term vs. its reference level · overall F-test · α = {ALPHA}"}
 
 
@@ -1045,8 +1045,12 @@ def _levene(data: list[np.ndarray]) -> float:
 
 
 def normality_check(pvals: list[float], ns: list[int], skews: list[float], label: str,
-                    names: list[str] | None = None) -> dict:
-    """Normality verdict that weighs sample size (CLT) and skew, not the Shapiro p-value alone."""
+                    names: list[str] | None = None, clt_ns: list[int] | None = None) -> dict:
+    """Normality verdict that weighs sample size (CLT) and skew, not the Shapiro p-value alone.
+
+    `clt_ns` (default `ns`) are the sample sizes the Central Limit Theorem rule is judged on, e.g. the smallest
+    group size when Shapiro-Wilk runs on pooled ANOVA residuals."""
+    clt_ns = ns if clt_ns is None else clt_ns
     name = f"Normality ({label})"
     if any(n < 3 for n in ns):
         return _check(name, "info", "Not tested: too few values to test (n < 3) in at least one group.")
@@ -1062,9 +1066,9 @@ def normality_check(pvals: list[float], ns: list[int], skews: list[float], label
                                     "A log-scale variable (e.g. Log_Votes) or a Movies/TV subset is more reliable.")
     if all(p >= ALPHA for p in pvals):
         return _check(name, "ok", f"{numbers}. No evidence against normality.")
-    if any(n < 30 for n in ns):
-        return _check(name, "warn", f"{numbers}. Normality is rejected and at least one group has fewer than 30 "
-                                    "titles, so the test result should be read with caution.")
+    if any(p < ALPHA and n < 30 for p, n in zip(pvals, clt_ns)):
+        return _check(name, "warn", f"{numbers}. Normality is rejected in a group with fewer than 30 titles, "
+                                    "so the test result should be read with caution.")
     return _check(name, "ok", f"{numbers}. Normality is not perfect, but with at least 30 titles behind each estimate "
                               "the Central Limit Theorem makes the test on means reliable.")
 
@@ -1099,6 +1103,8 @@ def t_test_assumptions(df: pd.DataFrame, group: str, value: str) -> dict:
 def welch_anova(df: pd.DataFrame, group: str, value: str) -> dict:
     """Welch's one-way ANOVA (robust to unequal variances)."""
     _, data = _groups(df, group, value, min_n=2)
+    if any(d.var(ddof=1) == 0 for d in data):
+        raise ValueError("Welch's ANOVA is not defined when a group has no variation.")
     k = len(data)
     n = np.array([d.size for d in data], float)
     m = np.array([d.mean() for d in data])
@@ -1114,11 +1120,15 @@ def anova_assumptions(df: pd.DataFrame, group: str, value: str) -> dict:
     levels, data = _groups(df, group, value, min_n=2)
     resid = np.concatenate([d - d.mean() for d in data])
     small = int(np.argmin([d.size for d in data]))
-    norm = normality_check([_shapiro(resid)], [data[small].size], [_skew(resid)], "residuals",
-                           [f"Residuals (smallest group {levels[small]})"])
+    norm = normality_check([_shapiro(resid)], [resid.size], [_skew(resid)], "residuals",
+                           ["Shapiro on pooled residuals"], clt_ns=[data[small].size])
+    sds = [d.std(ddof=1) for d in data]
     p = _levene(data)
     welch = None
-    if np.isnan(p):
+    if min(sds) == 0:
+        lev = _check("Equal variances", "info", "Values are constant in at least one group, so Levene's test and "
+                                                "Welch's ANOVA are not applicable.")
+    elif np.isnan(p):
         lev = _check("Equal variances", "info", "Levene's test could not be computed for these groups.")
     elif p >= ALPHA:
         lev = _check("Equal variances", "ok", f"Levene p = {p:.4f} ≥ {ALPHA}: no evidence that the group "
@@ -1127,10 +1137,9 @@ def anova_assumptions(df: pd.DataFrame, group: str, value: str) -> dict:
         welch = welch_anova(df, group, value)
         lev = _check("Equal variances", "warn", f"Levene p = {p:.4f} < {ALPHA}: the group variances differ, so "
                                                 "Welch's ANOVA is shown as a robustness check.")
-    sds = [d.std(ddof=1) for d in data]
-    ratio = max(sds) / min(sds) if min(sds) > 0 else float("inf")
-    sizes = _check("Group sizes", "info", f"Smallest group: {levels[small]} (n = {data[small].size}). Largest/"
-                                          f"smallest SD ratio = {ratio:.2f} (a common rule of thumb is below 2).")
+    ratio_txt = (f"Largest/smallest SD ratio = {max(sds) / min(sds):.2f} (a common rule of thumb is below 2)."
+                 if min(sds) > 0 else "SD ratio not defined: at least one group has no variation.")
+    sizes = _check("Group sizes", "info", f"Smallest group: {levels[small]} (n = {data[small].size}). {ratio_txt}")
     return {"checks": [_independence(), norm, lev, sizes], "qq": {"Residuals": resid}, "welch": welch}
 
 
@@ -1151,6 +1160,26 @@ def _r_squared(X: np.ndarray, y: np.ndarray) -> float:
     return 1 - float(((y - X @ beta) ** 2).sum()) / sst if sst > 0 else 1.0
 
 
+def generalized_vif(r: dict) -> pd.Series:
+    """Adjusted generalised VIF, GVIF^(1/(2·df)), per predictor (Fox & Monette, 1992).
+
+    GVIF = det(R11)·det(R22)/det(R), where R is the correlation matrix of all dummy columns and R11 / R22 the
+    blocks for this predictor's dummies and for all other dummies. A single predictor always gives 1.0."""
+    X = r["X"][:, 1:]
+    owner = np.array(r["coef"]["predictor"].iloc[1:])
+    preds = list(dict.fromkeys(owner))
+    if len(preds) == 1:
+        return pd.Series(1.0, index=preds)
+    R = np.corrcoef(X, rowvar=False)
+    det_all = np.linalg.det(R)
+    out = {}
+    for pr in preds:
+        a = owner == pr
+        gvif = np.linalg.det(R[np.ix_(a, a)]) * np.linalg.det(R[np.ix_(~a, ~a)]) / det_all
+        out[pr] = float(gvif ** (1 / (2 * a.sum())))
+    return pd.Series(out)
+
+
 def regression_assumptions(r: dict) -> dict:
     X, resid, fitted = r["X"], r["resid"], r["fitted"]
     n, k = X.shape
@@ -1165,18 +1194,16 @@ def regression_assumptions(r: dict) -> dict:
                                               "changes across titles; standard errors may be off; treat "
                                               "borderline p-values with caution."))
 
-    names = list(r["coef"].index[1:])
-    if k == 2:
-        vif = pd.Series(1.0, index=names)
-    else:
-        vif = pd.Series([1 / max(1 - _r_squared(np.delete(X, j, axis=1), X[:, j]), 1e-12)
-                         for j in range(1, k)], index=names)
+    vif = generalized_vif(r)
     vif_txt = ", ".join(f"{nm} {v:.2f}" for nm, v in vif.items())
-    mc = (_check("Multicollinearity", "ok", f"VIF: {vif_txt}. All below 5, so the predictors do not overlap "
-                                            "enough to distort the estimates.")
-          if (vif < 5).all() else
-          _check("Multicollinearity", "warn", f"VIF: {vif_txt}. At least one is 5 or more, so overlapping "
-                                              "predictors may make individual estimates unstable."))
+    limit = np.sqrt(5)
+    mc = (_check("Multicollinearity", "ok", f"Adjusted GVIF (GVIF^(1/(2·df)), one value per predictor): {vif_txt}. "
+                                            f"All below √5 ≈ {limit:.2f} (the equivalent of VIF < 5), so the "
+                                            "predictors do not overlap enough to distort the estimates.")
+          if (vif < limit).all() else
+          _check("Multicollinearity", "warn", f"Adjusted GVIF (GVIF^(1/(2·df)), one value per predictor): "
+                                              f"{vif_txt}. At least one is {limit:.2f} or more (VIF ≥ 5), so "
+                                              "overlapping predictors may make individual estimates unstable."))
     lin = _check("Linearity", "info", "All predictors are categorical dummies, so a straight-line (linearity) "
                                       "assumption does not apply.")
     return {"checks": [_independence(), norm, bp, mc, lin], "qq": {"Residuals": resid},
@@ -1310,7 +1337,7 @@ def plain_answer(kind: str, r: dict) -> str:
         return f"Yes: the {r['col']} mix differs by {r['row']} (Cramér's V = {r['cramers_v']:.2f})."
     if kind == "reg":
         if not sig:
-            return f"No: these characteristics do not explain {r['outcome']}."
+            return f"No: no evidence that these characteristics explain {r['outcome']}."
         terms = r["coef"].drop(index="(Intercept)")
         sig = terms[terms["Pr(>|t|)"] < ALPHA]
         names = ", ".join(f"{pr} ({lv})" for pr, lv in zip(sig["predictor"], sig["level"])) or "none individually"

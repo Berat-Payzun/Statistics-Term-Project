@@ -328,7 +328,7 @@ def test_regression_assumptions_real(demo):
     out = sc.regression_assumptions(r)
     assert [c["name"] for c in out["checks"]] == ["Independence", "Normality (residuals)",
                                                   "Constant variance", "Multicollinearity", "Linearity"]
-    assert len(out["vif"]) == 5 and (out["vif"] >= 1).all()
+    assert list(out["vif"].index) == sc.REGRESSION_PREDICTORS and (out["vif"] >= 1).all()
     assert np.allclose(r["fitted"] + r["resid"], r["y"])
 
 
@@ -371,3 +371,37 @@ def test_regression_hypotheses(demo):
 
 def test_glossary_keys():
     assert len(sc.GLOSSARY) == 10 and all(v.endswith(".") for v in sc.GLOSSARY.values())
+
+
+# ------------------------------------------------------------ final-review fixes
+
+def test_anova_constant_group_has_no_welch_nan():
+    df = pd.DataFrame({"G": ["Family"] * 5 + ["Teen"] * 6 + ["Mature"] * 6,
+                       "V": [5.0] * 5 + [1, 9, 2, 8, 3, 7] + [4, 6, 5, 4, 6, 5]})
+    out = sc.anova_assumptions(df, "G", "V")
+    ev = next(c for c in out["checks"] if c["name"] == "Equal variances")
+    assert ev["status"] == "info" and out["welch"] is None
+    assert not any(t in c["detail"] for c in out["checks"] for t in ("nan", "inf"))
+
+
+def test_vif_single_multilevel_predictor(demo):
+    out = sc.regression_assumptions(sc.ols_regression(demo, "IMDb_Score", ["Target_Age_Tier"]))
+    assert np.allclose(out["vif"], 1.0)
+
+
+def test_normality_warn_needs_same_small_group():
+    # the group that fails Shapiro has n >= 30; the small group passes -> CLT-ok, not warn
+    assert sc.normality_check([0.001, 0.5], [40, 20], [0.1, 0.1], "x", ["A", "B"])["status"] == "ok"
+
+
+def test_anova_normality_detail_names_pooled_residuals(demo):
+    norm = sc.anova_assumptions(demo, "Target_Age_Tier", "IMDb_Score")["checks"][1]
+    assert "pooled residuals" in norm["detail"] and "n = 300" in norm["detail"]
+
+
+def test_null_wording_is_no_evidence(demo):
+    r = sc.ols_regression(demo, "Duration", ["Origin"])
+    r["p"] = 0.5  # force the non-significant branch
+    assert sc.plain_answer("reg", r).startswith("No: no evidence that")
+    h = sc.regression_hypotheses({"outcome": "IMDb_Score"})
+    assert "associated" in h["h0"] and "changes" not in h["h0"]
