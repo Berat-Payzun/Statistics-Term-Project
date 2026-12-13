@@ -1172,56 +1172,190 @@ def regression_assumptions(r: dict) -> dict:
 
 # ------------------------------------------------------------ research questions
 
+RQ_THEMES = {
+    "Quality": "Where should production and licensing money go for better-rated content?",
+    "Audience demand": "Which titles attract more viewers' attention?",
+    "Portfolio mix": "Is the catalog balanced, and is it shifting?",
+    "Drivers together": "What still matters when everything is considered at once?",
+}
+
+RQ_METHOD_NOTE = (
+    "Questions were chosen for business relevance before looking at results; some answers are 'no difference', "
+    "which is itself useful. Testing 13 questions raises the chance that at least one result is a false positive, "
+    "so the table also shows which results survive a Holm correction."
+)
+
+_TABS = {"t": "Two-Sample t-Test", "anova": "One-Way ANOVA", "chi": "Chi-Square Test", "reg": "Multiple Regression"}
+_TESTS = {"t": "Welch two-sample t-test", "anova": "One-way ANOVA + Tukey HSD",
+          "chi": "Pearson chi-square test", "reg": "Multiple regression (OLS)"}
+_ALL = list(REGRESSION_PREDICTORS)
+
+
+def _rq(id_, theme, question, why, kind, params, hypotheses):
+    return {"id": id_, "theme": theme, "question": question, "why": why, "kind": kind, "tab": _TABS[kind],
+            "params": params, "hypotheses": hypotheses}
+
+
 RESEARCH_QUESTIONS = [
-    {"id": "RQ1", "question": "Do US and International titles differ in average IMDb score?",
-     "hypotheses": "H0: μ(US) = μ(International)  vs.  Ha: they differ",
-     "test": "Welch two-sample t-test", "tab": "Two-Sample t-Test"},
-    {"id": "RQ2", "question": "Does average IMDb score differ across the Family, Teen and Mature tiers?",
-     "hypotheses": "H0: μ(Family) = μ(Teen) = μ(Mature)  vs.  Ha: at least one differs",
-     "test": "One-way ANOVA + Tukey HSD", "tab": "One-Way ANOVA"},
-    {"id": "RQ3", "question": "Is content Format (Movie vs. TV) associated with the target age tier?",
-     "hypotheses": "H0: Format and Target_Age_Tier are independent  vs.  Ha: associated",
-     "test": "Pearson chi-square test", "tab": "Chi-Square Test"},
-    {"id": "RQ4", "question": "Does the Origin difference in IMDb score hold once Format, Age Tier and Era "
-                              "are held constant?",
-     "hypotheses": "H0: β(International) = 0 in the full model  vs.  Ha: β ≠ 0",
-     "test": "Multiple regression (OLS)", "tab": "Multiple Regression"},
+    _rq("RQ1", "Quality", "Do TV Shows and Movies differ in average IMDb score?",
+        "Decides how to split production capital between films and series.",
+        "t", {"group": "Format", "value": "IMDb_Score"}, "H0: μ(Movie) = μ(TV Show)  vs.  Ha: they differ"),
+    _rq("RQ2", "Quality", "Do US and International titles differ in average IMDb score?",
+        "Tests whether US licensing buys better-rated content than international deals.",
+        "t", {"group": "Origin", "value": "IMDb_Score"}, "H0: μ(US) = μ(International)  vs.  Ha: they differ"),
+    _rq("RQ3", "Quality", "Are recent titles (2018+) rated differently from library titles (pre-2018)?",
+        "Weighs new releases against licensing the back-catalog.",
+        "t", {"group": "Release_Era", "value": "IMDb_Score"},
+        "H0: μ(Legacy_Pre_2018) = μ(Modern_2018_Plus)  vs.  Ha: they differ"),
+    _rq("RQ4", "Quality", "Does average IMDb score differ across the Family, Teen and Mature tiers?",
+        "Shows whether any audience tier is a quality leader worth prioritising.",
+        "anova", {"group": "Target_Age_Tier", "value": "IMDb_Score"},
+        "H0: μ(Family) = μ(Teen) = μ(Mature)  vs.  Ha: at least one differs"),
+    _rq("RQ5", "Audience demand", "Do US titles attract a larger audience (Log_Votes) than International titles?",
+        "Tests whether US titles still draw bigger audiences than international ones.",
+        "t", {"group": "Origin", "value": "Log_Votes"}, "H0: μ(US) = μ(International)  vs.  Ha: they differ"),
+    _rq("RQ6", "Audience demand", "Do Movies and TV Shows differ in audience size (Log_Votes)?",
+        "Compares the audience pull of films and series.",
+        "t", {"group": "Format", "value": "Log_Votes"}, "H0: μ(Movie) = μ(TV Show)  vs.  Ha: they differ"),
+    _rq("RQ7", "Audience demand", "Does audience size (Log_Votes) differ across age tiers?",
+        "Shows which audience tier attracts the most attention.",
+        "anova", {"group": "Target_Age_Tier", "value": "Log_Votes"},
+        "H0: μ(Family) = μ(Teen) = μ(Mature)  vs.  Ha: at least one differs"),
+    _rq("RQ8", "Audience demand", "Do recent titles draw more votes per year than library titles?",
+        "Checks whether new titles earn more yearly engagement than older ones (age-adjusted).",
+        "t", {"group": "Release_Era", "value": "Votes_Per_Year"},
+        "H0: μ(Legacy_Pre_2018) = μ(Modern_2018_Plus)  vs.  Ha: they differ"),
+    _rq("RQ9", "Portfolio mix", "Has the catalog shifted toward International content in recent years?",
+        "Reveals whether the catalog has shifted toward international content.",
+        "chi", {"row": "Release_Era", "col": "Origin"},
+        "H0: Release_Era and Origin are independent  vs.  Ha: associated"),
+    _rq("RQ10", "Portfolio mix", "Is a title's origin related to the audience tier it targets?",
+        "Shows whether US and international titles serve different audiences.",
+        "chi", {"row": "Origin", "col": "Target_Age_Tier"},
+        "H0: Origin and Target_Age_Tier are independent  vs.  Ha: associated"),
+    _rq("RQ11", "Portfolio mix", "Is Format related to the audience tier?",
+        "Shows whether films and series target different audiences.",
+        "chi", {"row": "Format", "col": "Target_Age_Tier"},
+        "H0: Format and Target_Age_Tier are independent  vs.  Ha: associated"),
+    _rq("RQ12", "Drivers together", "Which characteristics drive IMDb score once the others are held constant?",
+        "Separates real quality drivers from side effects of the catalog mix.",
+        "reg", {"outcome": "IMDb_Score", "predictors": _ALL}, "H0: all β = 0  vs.  Ha: at least one β ≠ 0"),
+    _rq("RQ13", "Drivers together",
+        "Which characteristics drive audience size (Log_Votes) once the others are held constant?",
+        "Separates real demand drivers from side effects of the catalog mix.",
+        "reg", {"outcome": "Log_Votes", "predictors": _ALL}, "H0: all β = 0  vs.  Ha: at least one β ≠ 0"),
 ]
 
 
-def answer_research_questions(df: pd.DataFrame) -> pd.DataFrame:
-    """Run each research question's test on the current data and summarise the decision."""
-    def rq1():
-        r = welch_t_test(df, "Origin", "IMDb_Score")
-        return f"{r['decision']} ({_p_text(r['p'])})"
+def holm_adjust(pvals) -> np.ndarray:
+    """Holm step-down adjusted p-values, returned in the original order."""
+    p = np.asarray(pvals, float)
+    m = p.size
+    order = np.argsort(p)
+    adj_sorted = np.minimum(1.0, np.maximum.accumulate((m - np.arange(m)) * p[order]))
+    out = np.empty(m)
+    out[order] = adj_sorted
+    return out
 
-    def rq2():
-        r = one_way_anova(df, "Target_Age_Tier", "IMDb_Score")
-        out = f"{r['decision']} ({_p_text(r['p'])})"
-        if r["p"] < ALPHA:
-            t = tukey_hsd(df, "Target_Age_Tier", "IMDb_Score")["table"]
-            pairs = ", ".join(t.loc[t["Significant"], "Comparison"]) or "none"
-            out += f"; Tukey: {pairs} differ"
-        return out
 
-    def rq3():
-        r = chi_square(df, "Format", "Target_Age_Tier")
+def plain_answer(kind: str, r: dict) -> str:
+    """One-sentence answer starting with 'Yes:' (significant at α) or 'No:'."""
+    sig = r["p"] < ALPHA
+    if kind == "t":
+        (g1, g2), (m1, m2), v = r["levels"], r["means"], r["value"]
+        if not sig:
+            return f"No: {v} is similar for {g1} ({_fmt_val(m1, v)}) and {g2} ({_fmt_val(m2, v)})."
+        (hi, mh), (lo, ml) = sorted([(g1, m1), (g2, m2)], key=lambda t: -t[1])
+        return f"Yes: {hi} titles average {_fmt_val(mh, v)} vs. {_fmt_val(ml, v)} for {lo} ({v})."
+    if kind == "anova":
+        v, s = r["value"], r["summary"]["Mean"]
+        if not sig:
+            return f"No: {v} is similar across {', '.join(r['levels'])}."
+        top, bottom = s.idxmax(), s.idxmin()
+        return (f"Yes: {v} differs by {r['group']}; {top} highest ({_fmt_val(s[top], v)}), "
+                f"{bottom} lowest ({_fmt_val(s[bottom], v)}).")
+    if kind == "chi":
+        if not sig:
+            return f"No: the {r['col']} mix is similar across {r['row']} categories."
+        return f"Yes: the {r['col']} mix differs by {r['row']} (Cramér's V = {r['cramers_v']:.2f})."
+    if kind == "reg":
+        if not sig:
+            return f"No: these characteristics do not explain {r['outcome']}."
+        terms = r["coef"].drop(index="(Intercept)")
+        sig = terms[terms["Pr(>|t|)"] < ALPHA]
+        names = ", ".join(f"{pr} ({lv})" for pr, lv in zip(sig["predictor"], sig["level"])) or "none individually"
+        return f"Yes: together they explain {r['r2']:.0%} of {r['outcome']}; significant: {names}."
+    raise ValueError(f"Unknown test kind '{kind}'.")
+
+
+def match_research_question(kind: str, params: dict, subset: str = "All titles") -> dict | None:
+    """The research question answered by these selections (only on the full sample), else None."""
+    if subset != "All titles":
+        return None
+    for q in RESEARCH_QUESTIONS:
+        if q["kind"] != kind:
+            continue
+        want = q["params"]
+        if kind == "reg":
+            if params.get("outcome") == want["outcome"] and set(params.get("predictors", [])) == set(want["predictors"]):
+                return q
+        elif all(params.get(k) == v for k, v in want.items()):
+            return q
+    return None
+
+
+def run_research_question(df: pd.DataFrame, q: dict) -> dict:
+    """Run one research question's test on df; raises ValueError/KeyError if it cannot be run."""
+    p = q["params"]
+    if q["kind"] == "t":
+        return welch_t_test(df, p["group"], p["value"])
+    if q["kind"] == "anova":
+        return one_way_anova(df, p["group"], p["value"])
+    if q["kind"] == "chi":
+        return chi_square(df, p["row"], p["col"])
+    return ols_regression(df, p["outcome"], p["predictors"])
+
+
+def _selections(q: dict) -> str:
+    p = q["params"]
+    if q["kind"] in ("t", "anova"):
+        return f"Grouping: {p['group']} · Numeric: {p['value']}"
+    if q["kind"] == "chi":
+        return f"Row: {p['row']} · Column: {p['col']}"
+    return f"Outcome: {p['outcome']} · Predictors: all four"
+
+
+def _result_text(q: dict, r: dict, df: pd.DataFrame) -> str:
+    kind = q["kind"]
+    if kind == "anova" and r["p"] < ALPHA:
+        t = tukey_hsd(df, q["params"]["group"], q["params"]["value"])["table"]
+        pairs = ", ".join(t.loc[t["Significant"], "Comparison"]) or "none"
+        return f"{r['decision']} ({_p_text(r['p'])}); Tukey: {pairs} differ"
+    if kind == "chi":
         return f"{r['decision']} ({_p_text(r['p'])}, Cramér's V = {r['cramers_v']:.2f})"
+    if kind == "reg":
+        return f"{r['decision']} (overall F-test {_p_text(r['p'])}, R² = {r['r2']:.1%})"
+    return f"{r['decision']} ({_p_text(r['p'])})"
 
-    def rq4():
-        r = ols_regression(df, "IMDb_Score", REGRESSION_PREDICTORS)
-        row = r["coef"][r["coef"]["predictor"] == "Origin"]
-        if row.empty:
-            raise ValueError("Origin has fewer than 2 levels.")
-        b, p = float(row["Estimate"].iloc[0]), float(row["Pr(>|t|)"].iloc[0])
-        return f"{_decision(p)} ({_p_text(p)}, adjusted difference = {b:+.2f})"
 
+def answer_research_questions(df: pd.DataFrame) -> pd.DataFrame:
+    """Run every research question on the current data, with Holm-adjusted significance."""
     rows = []
-    for q, run in zip(RESEARCH_QUESTIONS, [rq1, rq2, rq3, rq4]):
+    for q in RESEARCH_QUESTIONS:
+        row = {"#": q["id"], "Theme": q["theme"], "Question": q["question"], "Why it matters": q["why"],
+               "Test": _TESTS[q["kind"]], "Tab": q["tab"], "Selections": _selections(q), "p": np.nan,
+               "Result (α = 0.05)": "Not testable with the current data", "Survives Holm?": "",
+               "Answer": "Not testable with the current data"}
         try:
-            result = run()
+            r = run_research_question(df, q)
+            row.update({"p": r["p"], "Result (α = 0.05)": _result_text(q, r, df),
+                        "Answer": plain_answer(q["kind"], r)})
         except (ValueError, KeyError):
-            result = "Not testable with the current data"
-        rows.append({"#": q["id"], "Business question": q["question"], "Hypotheses": q["hypotheses"],
-                     "Test": q["test"], "Tab": q["tab"], "Result (α = 0.05)": result})
-    return pd.DataFrame(rows)
+            pass
+        rows.append(row)
+    out = pd.DataFrame(rows)
+    ok = out["p"].notna()
+    if ok.any():
+        adj = holm_adjust(out.loc[ok, "p"].to_numpy())
+        out.loc[ok, "Survives Holm?"] = np.where(adj < ALPHA, "Yes", "No")
+    return out

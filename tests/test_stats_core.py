@@ -173,12 +173,35 @@ def test_regression_full_model(demo):
         sc.ols_regression(demo.iloc[:3], "IMDb_Score", sc.REGRESSION_PREDICTORS)
 
 
+def test_holm_adjust():
+    adj = sc.holm_adjust([0.01, 0.04, 0.03])
+    assert np.allclose(adj, [0.03, 0.06, 0.06])
+    raw = np.array([0.2, 0.001, 0.04, 0.5])
+    adj = sc.holm_adjust(raw)
+    assert (adj >= raw).all() and (adj <= 1).all()
+
+
 def test_research_questions(demo):
     rq = sc.answer_research_questions(demo)
-    assert list(rq["#"]) == ["RQ1", "RQ2", "RQ3", "RQ4"]
+    assert list(rq["#"]) == [f"RQ{i}" for i in range(1, 14)]
+    assert set(rq["Theme"]) == set(sc.RQ_THEMES)
     assert not rq["Result (α = 0.05)"].str.contains("Not testable").any()
+    assert rq["Answer"].str.match(r"^(Yes|No):").all()
+    assert (rq["p"] >= 0).all()
+    assert rq.loc[rq["#"] == "RQ1", "Answer"].iloc[0].startswith("Yes: TV Show")
+    assert rq.loc[rq["#"] == "RQ2", "Answer"].iloc[0].startswith("No:")
     missing = sc.answer_research_questions(demo.drop(columns=["Origin"]))
-    assert missing.loc[0, "Result (α = 0.05)"].startswith("Not testable")
+    assert missing.loc[missing["#"] == "RQ2", "Result (α = 0.05)"].iloc[0].startswith("Not testable")
+
+
+def test_match_research_question():
+    assert sc.match_research_question("t", {"group": "Format", "value": "IMDb_Score"})["id"] == "RQ1"
+    assert sc.match_research_question("t", {"group": "Format", "value": "IMDb_Score"}, "Movies only") is None
+    assert sc.match_research_question("t", {"group": "Origin", "value": "Duration"}) is None
+    assert sc.match_research_question("chi", {"row": "Release_Era", "col": "Origin"})["id"] == "RQ9"
+    assert sc.match_research_question("reg", {"outcome": "Log_Votes",
+                                              "predictors": list(sc.REGRESSION_PREDICTORS)})["id"] == "RQ13"
+    assert sc.match_research_question("reg", {"outcome": "Log_Votes", "predictors": ["Format"]}) is None
 
 
 def test_p_value_wording(demo):
