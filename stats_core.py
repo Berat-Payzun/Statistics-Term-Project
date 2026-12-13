@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import warnings
 from itertools import combinations
 from pathlib import Path
 
@@ -938,7 +939,8 @@ def ols_regression(df: pd.DataFrame, outcome: str, predictors: list[str]) -> dic
                          "lwr": beta - tcrit * se, "upr": beta + tcrit * se,
                          "predictor": [t[0] for t in terms], "level": [t[1] for t in terms]}, index=names)
     r = {"coef": coef, "outcome": outcome, "refs": refs, "n": n, "df_resid": dfres,
-         "r2": r2, "adj_r2": adj_r2, "F": float(F), "p": pF}
+         "r2": r2, "adj_r2": adj_r2, "F": float(F), "p": pF,
+         "X": X, "y": y, "fitted": X @ beta, "resid": resid}
     r["decision"] = _decision(pF)
 
     w = max(14, max(len(nm) for nm in names) + 2)
@@ -990,6 +992,182 @@ def interpret_regression(r: dict) -> str:
             "these are adjusted associations, not proof of cause and effect.\n\n"
             f"**Netflix takeaway:** base {var} decisions on the effects that remain significant here; treat the "
             "others as side effects of the catalog mix rather than levers to invest in.")
+
+
+# ------------------------------------------------------------ assumption checks
+
+INDEPENDENCE_DETAIL = ("Each title appears once (duplicates removed) and titles are separate productions; this is "
+                       "justified by the sampling design and cannot be tested from the data.")
+
+
+def _check(name: str, status: str, detail: str) -> dict:
+    return {"name": name, "status": status, "detail": detail}
+
+
+def _independence() -> dict:
+    return _check("Independence", "info", INDEPENDENCE_DETAIL)
+
+
+def _shapiro(x: np.ndarray) -> float:
+    """Shapiro-Wilk p-value; nan when there are fewer than 3 values or all values are equal."""
+    x = np.asarray(x, float)
+    if x.size < 3 or np.ptp(x) == 0:
+        return float("nan")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return float(stats.shapiro(x).pvalue)
+
+
+def _skew(x: np.ndarray) -> float:
+    x = np.asarray(x, float)
+    if x.size < 3 or np.ptp(x) == 0:
+        return 0.0
+    return float(stats.skew(x))
+
+
+def _levene(data: list[np.ndarray]) -> float:
+    with warnings.catch_warnings(), np.errstate(all="ignore"):
+        warnings.simplefilter("ignore")
+        return float(stats.levene(*data).pvalue)
+
+
+def normality_check(pvals: list[float], ns: list[int], skews: list[float], label: str,
+                    names: list[str] | None = None) -> dict:
+    """Normality verdict that weighs sample size (CLT) and skew, not the Shapiro p-value alone."""
+    name = f"Normality ({label})"
+    if any(n < 3 for n in ns):
+        return _check(name, "info", "Not tested: too few values to test (n < 3) in at least one group.")
+    if any(np.isnan(p) for p in pvals):
+        return _check(name, "info", "Not tested: values are constant in at least one group, so the test is "
+                                    "not applicable.")
+    names = names or [f"group {i + 1}" for i in range(len(pvals))]
+    numbers = "; ".join(f"{nm}: n = {n}, Shapiro p {_p4(p)}, skew = {sk:.2f}"
+                        for nm, n, p, sk in zip(names, ns, pvals, skews))
+    if any(abs(sk) >= 2 for sk in skews):
+        return _check(name, "warn", f"{numbers}. The distribution is very skewed (|skew| ≥ 2), so the Central "
+                                    "Limit Theorem works slowly and the mean is driven by a few extreme titles. "
+                                    "A log-scale variable (e.g. Log_Votes) or a Movies/TV subset is more reliable.")
+    if all(p >= ALPHA for p in pvals):
+        return _check(name, "ok", f"{numbers}. No evidence against normality.")
+    if any(n < 30 for n in ns):
+        return _check(name, "warn", f"{numbers}. Normality is rejected and at least one group has fewer than 30 "
+                                    "titles, so the test result should be read with caution.")
+    return _check(name, "ok", f"{numbers}. Normality is not perfect, but with at least 30 titles behind each estimate "
+                              "the Central Limit Theorem makes the test on means reliable.")
+
+
+def _p4(p: float) -> str:
+    return f"= {p:.4f}" if p >= 1e-4 else "< 0.0001"
+
+
+def _outliers(levels: list[str], data: list[np.ndarray]) -> dict:
+    parts = []
+    for lv, d in zip(levels, data):
+        q1, q3 = np.percentile(d, [25, 75])
+        k = int(((d < q1 - 1.5 * (q3 - q1)) | (d > q3 + 1.5 * (q3 - q1))).sum())
+        parts.append(f"{lv}: {k} of {d.size}")
+    return _check("Outliers", "info", "Titles outside the 1.5×IQR fences: " + "; ".join(parts) + ".")
+
+
+def t_test_assumptions(df: pd.DataFrame, group: str, value: str) -> dict:
+    levels, data = _groups(df, group, value)
+    norm = normality_check([_shapiro(d) for d in data], [d.size for d in data], [_skew(d) for d in data],
+                           "per group", levels)
+    p = _levene(data) if all(d.size >= 2 for d in data) else float("nan")
+    if np.isnan(p):
+        lev = _check("Equal variances", "info", "Levene's test could not be computed for these groups. Welch's "
+                                                "t-test does not require equal variances.")
+    else:
+        lev = _check("Equal variances", "ok", f"Levene p = {p:.4f}. Welch's t-test does not require equal "
+                                              "variances, so the result is valid either way.")
+    return {"checks": [_independence(), norm, lev, _outliers(levels, data)], "qq": dict(zip(levels, data))}
+
+
+def welch_anova(df: pd.DataFrame, group: str, value: str) -> dict:
+    """Welch's one-way ANOVA (robust to unequal variances)."""
+    _, data = _groups(df, group, value, min_n=2)
+    k = len(data)
+    n = np.array([d.size for d in data], float)
+    m = np.array([d.mean() for d in data])
+    w = n / np.array([d.var(ddof=1) for d in data])
+    mw = (w * m).sum() / w.sum()
+    lam = (((1 - w / w.sum()) ** 2) / (n - 1)).sum()
+    F = ((w * (m - mw) ** 2).sum() / (k - 1)) / (1 + 2 * (k - 2) * lam / (k ** 2 - 1))
+    df1, df2 = k - 1, (k ** 2 - 1) / (3 * lam)
+    return {"F": float(F), "df1": float(df1), "df2": float(df2), "p": float(stats.f.sf(F, df1, df2))}
+
+
+def anova_assumptions(df: pd.DataFrame, group: str, value: str) -> dict:
+    levels, data = _groups(df, group, value, min_n=2)
+    resid = np.concatenate([d - d.mean() for d in data])
+    small = int(np.argmin([d.size for d in data]))
+    norm = normality_check([_shapiro(resid)], [data[small].size], [_skew(resid)], "residuals",
+                           [f"Residuals (smallest group {levels[small]})"])
+    p = _levene(data)
+    welch = None
+    if np.isnan(p):
+        lev = _check("Equal variances", "info", "Levene's test could not be computed for these groups.")
+    elif p >= ALPHA:
+        lev = _check("Equal variances", "ok", f"Levene p = {p:.4f} ≥ {ALPHA}: no evidence that the group "
+                                              "variances differ, so the standard F-test applies.")
+    else:
+        welch = welch_anova(df, group, value)
+        lev = _check("Equal variances", "warn", f"Levene p = {p:.4f} < {ALPHA}: the group variances differ, so "
+                                                "Welch's ANOVA is shown as a robustness check.")
+    sds = [d.std(ddof=1) for d in data]
+    ratio = max(sds) / min(sds) if min(sds) > 0 else float("inf")
+    sizes = _check("Group sizes", "info", f"Smallest group: {levels[small]} (n = {data[small].size}). Largest/"
+                                          f"smallest SD ratio = {ratio:.2f} (a common rule of thumb is below 2).")
+    return {"checks": [_independence(), norm, lev, sizes], "qq": {"Residuals": resid}, "welch": welch}
+
+
+def chi_square_assumptions(r: dict) -> dict:
+    exp = _check("Expected counts ≥ 5", "ok" if r["valid"] else "warn",
+                 f"Smallest expected count E_ij = {r['min_expected']:.2f}. "
+                 + ("Every cell meets the E_ij ≥ 5 rule, so the chi-square approximation is reliable."
+                    if r["valid"] else
+                    "At least one cell is below 5, so the chi-square approximation may be unreliable."))
+    cat = _check("Categorical data", "info", f"Both {r['row']} and {r['col']} are categorical, and the table "
+                                             "contains counts of titles.")
+    return {"checks": [exp, _independence(), cat]}
+
+
+def _r_squared(X: np.ndarray, y: np.ndarray) -> float:
+    beta, *_ = np.linalg.lstsq(X, y, rcond=None)
+    sst = float(((y - y.mean()) ** 2).sum())
+    return 1 - float(((y - X @ beta) ** 2).sum()) / sst if sst > 0 else 1.0
+
+
+def regression_assumptions(r: dict) -> dict:
+    X, resid, fitted = r["X"], r["resid"], r["fitted"]
+    n, k = X.shape
+    norm = normality_check([_shapiro(resid)], [n], [_skew(resid)], "residuals", ["Residuals"])
+
+    lm = n * _r_squared(X, resid ** 2)
+    p_bp = float(stats.chi2.sf(lm, k - 1))
+    bp = (_check("Constant variance", "ok", f"Breusch-Pagan p = {p_bp:.4f} ≥ {ALPHA}: no evidence that the "
+                                            "spread of the errors changes across titles.")
+          if p_bp >= ALPHA else
+          _check("Constant variance", "warn", f"Breusch-Pagan p = {p_bp:.4f} < {ALPHA}: the spread of the errors "
+                                              "changes across titles; standard errors may be off; treat "
+                                              "borderline p-values with caution."))
+
+    names = list(r["coef"].index[1:])
+    if k == 2:
+        vif = pd.Series(1.0, index=names)
+    else:
+        vif = pd.Series([1 / max(1 - _r_squared(np.delete(X, j, axis=1), X[:, j]), 1e-12)
+                         for j in range(1, k)], index=names)
+    vif_txt = ", ".join(f"{nm} {v:.2f}" for nm, v in vif.items())
+    mc = (_check("Multicollinearity", "ok", f"VIF: {vif_txt}. All below 5, so the predictors do not overlap "
+                                            "enough to distort the estimates.")
+          if (vif < 5).all() else
+          _check("Multicollinearity", "warn", f"VIF: {vif_txt}. At least one is 5 or more, so overlapping "
+                                              "predictors may make individual estimates unstable."))
+    lin = _check("Linearity", "info", "All predictors are categorical dummies, so a straight-line (linearity) "
+                                      "assumption does not apply.")
+    return {"checks": [_independence(), norm, bp, mc, lin], "qq": {"Residuals": resid},
+            "fitted": fitted, "resid": resid, "vif": vif}
 
 
 # ------------------------------------------------------------ research questions

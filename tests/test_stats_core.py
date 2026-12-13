@@ -231,3 +231,77 @@ def test_takeaways(demo):
     assert "Taking logs cuts skewness" in sc.moments_takeaways(demo, "IMDb_Votes", sc.moments(demo["IMDb_Votes"]))
     for var in sc.ANALYSIS_COLS:
         assert sc.variable_takeaways(demo, var)
+
+
+# ------------------------------------------------------------ assumption checks
+
+def test_normality_check_rules():
+    assert sc.normality_check([0.2, 0.4], [40, 50], [0.1, 0.3], "x")["status"] == "ok"
+    clt = sc.normality_check([0.001, 0.01], [40, 50], [0.8, 1.2], "x")
+    assert clt["status"] == "ok" and "Central Limit Theorem" in clt["detail"]
+    assert sc.normality_check([0.001], [20], [0.5], "x")["status"] == "warn"        # n < 30
+    assert sc.normality_check([0.001, 0.001], [40, 50], [2.5, 0.2], "x")["status"] == "warn"  # |skew| >= 2
+
+
+def test_normality_check_small_group():
+    out = sc.t_test_assumptions(pd.DataFrame({"G": ["a", "a", "b", "b", "b"], "V": [1.0, 2, 3, 4, 6]}), "G", "V")
+    norm = next(c for c in out["checks"] if c["name"].startswith("Normality"))
+    assert norm["status"] == "info" and "too few" in norm["detail"]
+
+
+def test_checks_handle_constant_group():
+    df = pd.DataFrame({"G": ["a"] * 5 + ["b"] * 5, "V": [3.0] * 5 + [1, 2, 3, 4, 5]})
+    out = sc.t_test_assumptions(df, "G", "V")
+    assert all(c["status"] in {"ok", "warn", "info"} for c in out["checks"])
+
+
+def test_t_test_assumptions_real(demo):
+    out = sc.t_test_assumptions(demo, "Format", "IMDb_Score")
+    names = [c["name"] for c in out["checks"]]
+    assert names == ["Independence", "Normality (per group)", "Equal variances", "Outliers"]
+    lev = next(c for c in out["checks"] if c["name"] == "Equal variances")
+    assert lev["status"] == "ok" and "Welch" in lev["detail"]
+    p = stats.levene(*[demo.loc[demo.Format == f, "IMDb_Score"] for f in ["Movie", "TV Show"]]).pvalue
+    assert f"{p:.4f}" in lev["detail"]
+    assert set(out["qq"]) == {"Movie", "TV Show"}
+
+
+def test_welch_anova_hand_computation():
+    g = [np.array([1.0, 2, 3, 4]), np.array([2.0, 4, 6, 8, 10]), np.array([5.0, 5.5, 6, 6.5])]
+    df = pd.DataFrame({"G": ["a"] * 4 + ["b"] * 5 + ["c"] * 4, "V": np.concatenate(g)})
+    w = np.array([x.size / x.var(ddof=1) for x in g])
+    m = np.array([x.mean() for x in g])
+    mw = (w * m).sum() / w.sum()
+    k = 3
+    lam = (((1 - w / w.sum()) ** 2) / np.array([x.size - 1 for x in g])).sum()
+    F = ((w * (m - mw) ** 2).sum() / (k - 1)) / (1 + 2 * (k - 2) / (k ** 2 - 1) * lam)
+    r = sc.welch_anova(df, "G", "V")
+    assert r["F"] == pytest.approx(F) and r["df1"] == 2 and r["df2"] == pytest.approx((k ** 2 - 1) / (3 * lam))
+
+
+def test_anova_assumptions_real(demo):
+    out = sc.anova_assumptions(demo, "Target_Age_Tier", "IMDb_Score")
+    assert [c["name"] for c in out["checks"]] == ["Independence", "Normality (residuals)", "Equal variances",
+                                                  "Group sizes"]
+    assert out["welch"] is None  # Levene p > 0.05 on the real data
+
+
+def test_chi_square_assumptions(demo):
+    out = sc.chi_square_assumptions(sc.chi_square(demo, "Format", "Target_Age_Tier"))
+    assert [c["name"] for c in out["checks"]] == ["Expected counts ≥ 5", "Independence", "Categorical data"]
+    assert out["checks"][0]["status"] == "ok"
+
+
+def test_vif_single_predictor(demo):
+    out = sc.regression_assumptions(sc.ols_regression(demo, "IMDb_Score", ["Format"]))
+    assert (out["vif"] == 1.0).all()
+    assert next(c for c in out["checks"] if c["name"] == "Multicollinearity")["status"] == "ok"
+
+
+def test_regression_assumptions_real(demo):
+    r = sc.ols_regression(demo, "IMDb_Score", sc.REGRESSION_PREDICTORS)
+    out = sc.regression_assumptions(r)
+    assert [c["name"] for c in out["checks"]] == ["Independence", "Normality (residuals)",
+                                                  "Constant variance", "Multicollinearity", "Linearity"]
+    assert len(out["vif"]) == 5 and (out["vif"] >= 1).all()
+    assert np.allclose(r["fitted"] + r["resid"], r["y"])
