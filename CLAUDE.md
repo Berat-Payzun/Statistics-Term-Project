@@ -6,7 +6,9 @@ Build an English-language Python + Streamlit web application (`app.py`) modeled 
 ## Code Layout
 - `app.py` — Streamlit UI only (run with `streamlit run app.py`).
 - `stats_core.py` — pure logic: data loading/cleaning (no synthetic fallback), statistics, R-style text blocks, interpretations. No Streamlit imports.
-- `tests/test_stats_core.py` — run with `python -m pytest tests -q`.
+- `tests/test_stats_core.py` — unit tests for `stats_core.py`; `tests/fixtures/interpretation_snapshot.json` guards that interpretation text keeps its meaning.
+- `tests/test_app_smoke.py` — runs `app.py` with Streamlit's `AppTest` and checks the page structure.
+- Run all tests with `python -m pytest tests -q`.
 
 ## Data Ingestion & Cleaning (`data/STA TP.xlsx`)
 - No file-upload UI and **no synthetic/demo fallback**. Data loads from the repository's `data/` folder: `pd.read_excel("data/STA TP.xlsx", sheet_name="Sayfa1")` (`DATA_FILE` / `DATA_SHEET` in `stats_core.py`). If the file is missing, `resolve_data()` raises a clear `FileNotFoundError` and the app shows it with `st.error` and stops.
@@ -24,13 +26,33 @@ Build an English-language Python + Streamlit web application (`app.py`) modeled 
 - **Categorical (4):** `Format` (`Movie`, `TV Show`), `Target_Age_Tier` (`Family`, `Teen`, `Mature`), `Origin` (`US`, `International`), `Release_Era` (`Legacy_Pre_2018`, `Modern_2018_Plus`).
 - Test value choices (t-test, ANOVA, regression outcome): `IMDb_Score` (default), `Votes_Per_Year`, `Log_Votes`, `IMDb_Votes`, `Duration`.
 
-## Standard Test-Page Layout (`Two-Sample t-Test`, `One-Way ANOVA`, `Chi-Square Test`)
-1. **Top — Formal Hypotheses** (bordered container, full width, above the parameter card): $H_0$ and $H_a$ rendered with `st.latex` for the current selections (e.g. $H_0: \mu_{\text{US}} = \mu_{\text{International}}$), a plain-English line for each, and $\alpha = 0.05$. Built by `t_test_hypotheses` / `anova_hypotheses` / `chi_square_hypotheses`.
-2. **Middle** — left parameter card + monospace output (`st.code`) and Plotly chart (plus Tukey HSD / observed vs. expected tables as specified below).
-3. **Bottom — "Business Proposition & What This Data Means"** (`st.container(border=True)`), from `interpret_t_test` / `interpret_anova` / `interpret_chi_square`, each returning `{"means", "proposition"}`:
+## Standard Test-Page Layout (`Two-Sample t-Test`, `One-Way ANOVA`, `Chi-Square Test`, `Multiple Regression`)
+Every test page reads top to bottom in five numbered steps (`test_page_slots()` in `app.py` creates the containers in this order):
+1. **① Question** (full width): the research question the current selections answer (`match_research_question`; only on `All titles`), with its "why it matters" line; otherwise an "Exploring: …" sentence.
+2. **② Hypotheses** (full width): $H_0$ and $H_a$ rendered with `st.latex` for the current selections (e.g. $H_0: \mu_{\text{US}} = \mu_{\text{International}}$), a plain-English line for each, and $\alpha = 0.05$. Built by `t_test_hypotheses` / `anova_hypotheses` / `chi_square_hypotheses` / `regression_hypotheses`.
+3. Left parameter card (`1/4`) beside **③ Assumptions** (`3/4`): ✅ / ⚠️ / ℹ️ checklist (see Assumption Checks) with a "Show diagnostic plots" expander (normal Q-Q plots; residuals vs. fitted for regression).
+4. **④ Result** (full width): monospace output (`st.code`) and Plotly chart (plus Tukey HSD / observed vs. expected tables / coefficient plot as specified below).
+5. **⑤ Meaning — "Business Proposition & What This Data Means"** (`st.container(border=True)`), from `interpret_t_test` / `interpret_anova` / `interpret_chi_square` / `interpret_regression`, each returning `{"bottom", "means", "proposition", "learn_more"}`:
+   - Decision badge: green "Reject H0: evidence of a difference/association" or grey "Fail to reject H0: no evidence of a difference/association".
+   - **Bottom line:** one sentence starting "Yes:" or "No:" (`plain_answer`).
    - **What This Data Means:** decision at α = 0.05, group means/proportions, practical magnitude (Cohen's d, η², Cramér's V).
    - **Actionable Business Proposition for Netflix:** adapts to Reject vs. Fail to Reject, and cross-checks quality (mean `IMDb_Score`) against age-adjusted demand (median `Votes_Per_Year`) via `quality_demand_profile` before recommending a budget/licensing/targeting shift.
+   - **Learn more** expander: teaching notes (why ANOVA instead of multiple t-tests, skew note, why single-variable tests can be confounded).
+- If a test cannot run (e.g. the same variable for row and column), the page shows ① and ② and a warning under ④; ③ and ⑤ are not rendered.
 - `Variable Types` and `Moments & Distribution` end with a **"Key Takeaways & What This Means"** box (`variable_takeaways` / `moments_takeaways`), including why `Log_Votes` compresses the viral outliers of `IMDb_Votes`.
+
+## Assumption Checks
+Built in `stats_core.py` (`t_test_assumptions`, `anova_assumptions`, `chi_square_assumptions`, `regression_assumptions`); each check is `{"name", "status": "ok" | "warn" | "info", "detail"}`.
+- **Independence** (all tests, ℹ️): justified by the sampling design (each title once, separate productions); not testable from the data.
+- **Normality** (`normality_check`; per group for the t-test, residuals for ANOVA and regression): Shapiro-Wilk p, n and skewness.
+  - ✅ if every p ≥ 0.05.
+  - ✅ "OK by the Central Limit Theorem" if p < 0.05 but every n ≥ 30 and |skew| < 2.
+  - ⚠️ if |skew| ≥ 2, or if p < 0.05 with any n < 30.
+  - ℹ️ if n < 3 or the values are constant.
+- **Equal variances** (Levene): always ✅ for the t-test (Welch's test does not require it). For ANOVA, ✅ if p ≥ 0.05, else ⚠️ plus **Welch's ANOVA** (`welch_anova`) as a robustness check, stating whether it agrees with the F-test.
+- **Outliers / group sizes** (ℹ️): 1.5×IQR outlier counts (t-test); smallest group and largest/smallest SD ratio (ANOVA).
+- **Chi-square:** expected counts E_ij ≥ 5 (✅ / ⚠️), independence, categorical data.
+- **Regression:** constant variance via Breusch-Pagan (✅ if p ≥ 0.05, else ⚠️), multicollinearity via VIF (✅ if all < 5, else ⚠️), linearity ℹ️ (all predictors are dummies).
 
 ## Visual & Layout Style (Match Reference Screenshots)
 - Clean light academic theme (`st.set_page_config(layout="wide")`), crisp bordered summary containers (`st.container(border=True)`), monospace statistical output blocks (`st.code(..., language="text")`) formatted cleanly like R statistical summaries, and high-clarity Plotly charts.
@@ -49,7 +71,13 @@ Build an English-language Python + Streamlit web application (`app.py`) modeled 
 - Header: **"Interactive Statistics Lab"**
 - Bullet list showing the analytical workflow (`Variable Types` -> `Moments & Shape` -> `Two-Sample t-Test` -> `One-Way ANOVA` -> `Chi-Square Independence` -> `Multiple Regression` -> `Automated Interpretation`).
 - Interactive searchable/filterable dataframe preview (`st.dataframe`) showing row count `n` and column summary.
-- **Research Questions** card (`RESEARCH_QUESTIONS` / `answer_research_questions()` in `stats_core.py`): 4 business hypotheses (RQ1 Origin (US vs. International) -> IMDb_Score t-test; RQ2 Target_Age_Tier -> IMDb_Score ANOVA + Tukey; RQ3 Format x Target_Age_Tier chi-square; RQ4 Origin effect in the full regression), each with H0/Ha, test, tab name and a live decision on the current data ("Not testable with the current data" if a column is missing).
+- **How to read this app** card at the top: three bullets (pick a tab and read ① → ⑤; green badge = significant at α = 0.05, grey = no evidence; the research questions say which tab and selections answer each one).
+- **Research Questions** card (`RESEARCH_QUESTIONS` / `answer_research_questions()` in `stats_core.py`), headed by `RQ_METHOD_NOTE` (questions chosen for business relevance before results; Holm correction because 13 questions are tested). One expander per theme in `RQ_THEMES`; each row shows #, Question, Why it matters, Tab, Selections, a one-sentence Answer ("Yes:" / "No:"), the Result at α = 0.05, and "Survives Holm?" (`holm_adjust`). "Not testable with the current data" if a column is missing.
+  - **Quality:** RQ1 Format → IMDb_Score (t-test); RQ2 Origin → IMDb_Score (t-test); RQ3 Release_Era → IMDb_Score (t-test); RQ4 Target_Age_Tier → IMDb_Score (ANOVA + Tukey).
+  - **Audience demand:** RQ5 Origin → Log_Votes (t-test); RQ6 Format → Log_Votes (t-test); RQ7 Target_Age_Tier → Log_Votes (ANOVA); RQ8 Release_Era → Votes_Per_Year (t-test, age-adjusted).
+  - **Portfolio mix:** RQ9 Release_Era × Origin; RQ10 Origin × Target_Age_Tier; RQ11 Format × Target_Age_Tier (chi-square).
+  - **Drivers together:** RQ12 IMDb_Score and RQ13 Log_Votes on all four predictors (multiple regression).
+- **Glossary** expander (`GLOSSARY`): one plain sentence each for H0/Ha, α, p-value, confidence interval, effect size, Welch's t-test, Tukey HSD, Central Limit Theorem, skewness, kurtosis.
 - **Data Quality & Sampling** card: cleaning log (source sheet, rows read, columns renamed, text cells trimmed, blank/duplicate titles removed, unreadable numeric values per column, Release_Era derivation, final `n`; from the report filled by `clean_data`/`load_data`), missing values per column, and the `SAMPLING_NOTE` limitation (team-selected, non-random, observational sample).
 
 ### Tab 2: Variable Types
@@ -107,7 +135,7 @@ Build an English-language Python + Streamlit web application (`app.py`) modeled 
 - Right column (`3/4` width):
   - Monospace R `lm`-style summary (OLS via numpy, dummy coding with the first level of each predictor as reference): `Estimate`, `Std. Error`, `t value`, `Pr(>|t|)`, significance codes, residual SE, R-squared, adjusted R-squared, overall F-test.
   - Coefficient plot (estimate with 95% CI per dummy term, zero line, significant terms highlighted).
-  - **Interpretation** section: overall $\alpha = 0.05$ decision, % of variation explained, each significant effect phrased "holding the other variables constant", why single-variable tests can be confounded, and an association-not-causation note.
+  - Follows the Standard Test-Page Layout. The ⑤ Meaning box gives the overall $\alpha = 0.05$ decision, % of variation explained, and each significant effect phrased "holding the other variables constant". Why single-variable tests can be confounded, and the association-not-causation note, sit under "Learn more".
 
 ## Dependencies
 - Generate `requirements.txt` with `streamlit`, `pandas`, `numpy`, `scipy`, `plotly`, and `openpyxl`.
