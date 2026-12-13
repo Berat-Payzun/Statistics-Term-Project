@@ -253,13 +253,26 @@ with tabs[0]:
                 f"<span style='color:#57606A;font-size:0.9rem'>(after cleaning {report.get('rows_in', 0):,} rows "
                 f"read; {report.get('duplicates', 0)} duplicate titles removed)</span>", unsafe_allow_html=True)
     with st.container(border=True):
+        st.markdown("#### How to read this app")
+        st.markdown(
+            "- Pick a tab at the top; each test page reads top to bottom: "
+            "① Question → ② Hypotheses → ③ Assumptions → ④ Result → ⑤ Meaning.\n"
+            "- A green badge means the result is statistically significant at α = 0.05; "
+            "grey means no evidence of a difference.\n"
+            "- The research questions below say which tab and selections answer each one."
+        )
+    with st.container(border=True):
         st.markdown("#### Research Questions")
-        st.caption("The business hypotheses this lab tests, with live results on the current data (α = 0.05). "
-                   "Open the named tab for the full output.")
-        st.dataframe(research_questions(df), hide_index=True, width="stretch",
-                     column_config={"#": st.column_config.TextColumn(width="small"),
-                                    "Business question": st.column_config.TextColumn(width="large"),
-                                    "Hypotheses": st.column_config.TextColumn(width="large")})
+        st.caption(sc.RQ_METHOD_NOTE)
+        rq = research_questions(df)
+        cols = ["#", "Question", "Why it matters", "Tab", "Selections", "Answer", "Result (α = 0.05)",
+                "Survives Holm?"]
+        for theme, purpose in sc.RQ_THEMES.items():
+            with st.expander(f"{theme}: {purpose}", expanded=True):
+                st.dataframe(rq.loc[rq["Theme"] == theme, cols], hide_index=True, width="stretch",
+                             column_config={"#": st.column_config.TextColumn(width="small"),
+                                            "Question": st.column_config.TextColumn(width="large"),
+                                            "Answer": st.column_config.TextColumn(width="large")})
     c1, c2 = st.columns([2, 3])
     with c1:
         with st.container(border=True):
@@ -299,6 +312,9 @@ with tabs[0]:
                          width="stretch")
         st.info(sc.SAMPLING_NOTE, icon="ℹ️")
 
+    with st.expander("Glossary"):
+        st.markdown("\n".join(f"- **{term}**: {text}" for term, text in sc.GLOSSARY.items()))
+
     st.subheader("Data preview")
     f1, f2 = st.columns([2, 3])
     query = f1.text_input("Search titles", placeholder="Type part of a title…")
@@ -318,6 +334,7 @@ with tabs[0]:
 
 # ----------------------------------------------------------------- Variable Types
 with tabs[1]:
+    st.caption("What this page shows: whether each variable is numeric or categorical, and the summary that fits its type.")
     left, right = st.columns([1, 3])
     with left:
         with st.container(border=True):
@@ -358,6 +375,7 @@ with tabs[1]:
 
 # --------------------------------------------------------- Moments & Distribution
 with tabs[2]:
+    st.caption("What this page shows: the centre, spread, asymmetry and tail weight of a numeric variable, and what they mean in practice.")
     left, right = st.columns([1, 3])
     with left:
         with st.container(border=True):
